@@ -3,6 +3,7 @@
 #import "AGSystemPromptViewController.h"
 #import "AGAboutViewController.h"
 #import "AGAgentSettingsViewController.h"
+#import "AGToolsViewController.h"
 #import "AGRawJSONViewController.h"
 #import "AGChatLimitsViewController.h"
 #import "AGConversationStore.h"
@@ -15,7 +16,7 @@
 // Every row on this screen, so sections can be rearranged by editing one table.
 typedef enum {
 	AGRowModelConfigs, AGRowSystemPrompt, AGRowThinking,
-	AGRowAgentMode, AGRowAgentGuardrails,
+	AGRowAgentMode, AGRowTools, AGRowAgentGuardrails,
 	AGRowTerminalMode, AGRowMarkdown, AGRowChatLimits,
 	AGRowTokenSaver, AGRowUsage,
 	AGRowWebSwitch, AGRowWebDevices,
@@ -29,7 +30,7 @@ static NSArray *AGSettingsLayout(void) {
 		#define ROW(r) [NSNumber numberWithInt:r]
 		layout = [[NSArray alloc] initWithObjects:
 			SEC(@"Model",          ROW(AGRowModelConfigs), ROW(AGRowSystemPrompt), ROW(AGRowThinking)),
-			SEC(@"Agent",          ROW(AGRowAgentMode), ROW(AGRowAgentGuardrails)),
+			SEC(@"Agent",          ROW(AGRowAgentMode), ROW(AGRowTools), ROW(AGRowAgentGuardrails)),
 			SEC(@"Chat",           ROW(AGRowTerminalMode), ROW(AGRowMarkdown), ROW(AGRowChatLimits)),
 			SEC(@"Token usage",    ROW(AGRowTokenSaver), ROW(AGRowUsage)),
 			SEC(@"Other devices",  ROW(AGRowWebSwitch), ROW(AGRowWebDevices)),
@@ -52,6 +53,8 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 			return @"How much a Gemini 3 or newer model reasons before it answers (Agent Mode).\n\nAuto uses Medium on Flash-Lite models, which stop too early at their minimal default, and the model's own default on the others. Higher is slower and costs more.\n\nGemini 2.5 and OpenAI-compatible profiles ignore it.";
 		case AGRowAgentMode:
 			return @"Turns on the local workspace tools and shell command execution.";
+		case AGRowTools:
+			return @"Choose which tools the model can see and use. A tool that is off is hidden from the model completely.";
 		case AGRowTerminalMode:
 			return @"Switches the chat screen to a terminal console view.";
 		case AGRowMarkdown:
@@ -149,6 +152,8 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 			return [self linkCellForRow:row title:@"Thinking" value:[AGProviderConfig displayNameForThinkingLevel:[AGProviderConfig thinkingLevelSetting]] tableView:tableView];
 		case AGRowAgentMode:
 			return [self switchCellForRow:row title:@"Agent Mode" on:[AGChatClient isAgentModeEnabled] action:@selector(agentSwitchChanged:) tableView:tableView];
+		case AGRowTools:
+			return [self linkCellForRow:row title:@"Tools" value:[AGToolsViewController summaryText] tableView:tableView];
 		case AGRowAgentGuardrails:
 			return [self linkCellForRow:row title:@"Guardrails & Workspace" value:nil tableView:tableView];
 		case AGRowTerminalMode:
@@ -236,6 +241,7 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowModelConfigs:    controller = [[[AGProviderProfilesViewController alloc] init] autorelease]; break;
 		case AGRowSystemPrompt:    controller = [[[AGSystemPromptViewController alloc] init] autorelease]; break;
 		case AGRowThinking:        [self showThinkingMenu]; return;
+		case AGRowTools:           controller = [[[AGToolsViewController alloc] init] autorelease]; break;
 		case AGRowAgentGuardrails: controller = [[[AGAgentSettingsViewController alloc] init] autorelease]; break;
 		case AGRowChatLimits:      controller = [[[AGChatLimitsViewController alloc] init] autorelease]; break;
 		case AGRowWebDevices:      controller = [[[AGWebAccessViewController alloc] init] autorelease]; break;

@@ -34,6 +34,16 @@ and `&&` chains. Pipes, redirects, `;`, `$(...)`, backticks and `$VAR` are refus
 Tools: `runShellCommand`, `readFile` (line ranges, tells you where to continue), `writeFile`, `editFile`
 (exact replace, cheapest way to change a file).
 
+### Tools (Settings > Agent > Tools)
+Every tool has a switch. A tool that is off is **not shown to the model** and cannot be used. The workspace tools
+above are on by default. Three internet tools are off until you switch them on:
+- `webSearch`: searches the web (DuckDuckGo). Your search words leave the phone. Results are untrusted text.
+- `downloadFile`: saves a file from an http(s) address into the workspace (100 MB limit; redirects are followed
+  and re-checked). Addresses on the phone or on a private network are refused.
+- `gitClone`: fetches a **public GitHub** repository into the workspace as a snapshot of its files. There is no
+  `.git` folder, so git commands do not work in it. Symlinks are skipped.
+With *Ask before downloading* on (default), `downloadFile` and `gitClone` ask on the phone before saving anything.
+
 ## 4. Settings
 **Agent Guardrails & Workspace**
 - *Workspace Directory*: the folder the agent works in (default `Documents/SandBox`). Its parent folders

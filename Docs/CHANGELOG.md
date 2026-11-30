@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Internet tools and Settings > Tools.** New tools the model can use: `webSearch` (DuckDuckGo, no key),
+  `downloadFile` (http/https into the workspace, 100 MB limit, redirects re-checked) and `gitClone` (a snapshot of a
+  public GitHub repository: the tar.gz archive is unpacked in-process with the bundled libcurl and zlib; there is no
+  `.git` folder and no git binary is needed). Settings > Agent > **Tools** lists every tool with a switch. A tool
+  that is off is left out of the declarations (the model is never told it exists) and the dispatcher refuses it as an
+  unknown tool; with all off no tools block is sent at all. The five workspace tools stay ON by default, the three
+  internet tools are OFF until you switch them on. "Ask before downloading" (default on) shows the usual approval
+  prompt before `downloadFile` / `gitClone` write anything. Local and private network addresses are refused (also
+  after a redirect), search results are labelled as untrusted text, symlinks and `.git` entries in archives are
+  skipped. New defaults: `ag_tool_<name>`, `agent_confirm_network`, `ag_download_max_mb`, and the advanced
+  `ag_allow_private_network` (allows LAN addresses, e.g. a server on your own network). New files:
+  `AGToolSettings`, `AGNetworkTools`, `AGToolsViewController`; `AGHTTPClient` gained a streaming download. Tests:
+  `Tests/NetworkToolsTests.m` plus new cases in `AgentToolsTests.m`.
 - **Settings tidy-up.** The main Settings list is regrouped into Model, Agent, Chat, Token usage, Other devices and
   Advanced (it was Model / Mode / Agent & Debugging / Other devices). The paragraphs under the rows are gone: each row
   that needs an explanation has a small (i) button after its title that opens it in an alert. Agent Guardrails shows

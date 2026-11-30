@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "AGAgentTools.h"
 #import "AGGuardrails.h"
+#import "AGToolSettings.h"
 static int fails=0;
 #define CHECK(name, ...) do{ BOOL ok=(__VA_ARGS__); printf("%s %s\n", ok?"PASS":"FAIL", name); if(!ok)fails++; }while(0)
 int main(){ @autoreleasepool {
@@ -49,5 +50,20 @@ int main(){ @autoreleasepool {
    CHECK("OpenAI tool format: type=function, lowercase schema types, same 5 tools, incl. deleteFile", shape && [names containsObject:@"editFile"] && [names containsObject:@"deleteFile"] && [names containsObject:@"runShellCommand"]);
    NSDictionary *edit=nil; for(NSDictionary *t in oa) if([[[t objectForKey:@"function"] objectForKey:@"name"] isEqual:@"editFile"]) edit=[t objectForKey:@"function"];
    CHECK("required list and boolean/integer types survive conversion", [[[edit objectForKey:@"parameters"] objectForKey:@"required"] containsObject:@"old_text"] && [[[[[edit objectForKey:@"parameters"] objectForKey:@"properties"] objectForKey:@"replace_all"] objectForKey:@"type"] isEqual:@"boolean"]); }
+ // ---- Settings > Tools: switched-off tools are invisible AND uncallable ----
+ { NSArray *(^names)(void) = ^NSArray *{ NSMutableArray *n=[NSMutableArray array]; for(NSDictionary *g in [AGAgentTools toolDeclarations]) for(NSDictionary *f in [g objectForKey:@"functionDeclarations"]) [n addObject:[f objectForKey:@"name"]]; return n; };
+   CHECK("tools: defaults = the 5 workspace tools, internet tools OFF", [names() count]==5 && ![names() containsObject:@"webSearch"] && ![names() containsObject:@"downloadFile"] && ![names() containsObject:@"gitClone"]);
+   CHECK("tools: switched-off internet tool refused by dispatcher like an unknown tool", [[AGAgentTools executeToolNamed:@"webSearch" arguments:[NSDictionary dictionaryWithObject:@"x" forKey:@"query"] workspace:ws isCancelled:nil] hasPrefix:@"Error: Unknown tool"] && [[AGAgentTools executeToolNamed:@"downloadFile" arguments:[NSDictionary dictionaryWithObject:@"http://example.com/a" forKey:@"url"] workspace:ws isCancelled:nil] hasPrefix:@"Error: Unknown tool"] && [[AGAgentTools executeToolNamed:@"gitClone" arguments:[NSDictionary dictionaryWithObject:@"https://github.com/o/r" forKey:@"url"] workspace:ws isCancelled:nil] hasPrefix:@"Error: Unknown tool"]);
+   for(NSString *t in [NSArray arrayWithObjects:@"webSearch",@"downloadFile",@"gitClone",nil]) [AGToolSettings setTool:t enabled:YES];
+   NSArray *oa=[AGAgentTools openAIToolDeclarations]; NSMutableArray *on=[NSMutableArray array]; for(NSDictionary *t in oa) [on addObject:[[t objectForKey:@"function"] objectForKey:@"name"]];
+   CHECK("tools: switching the internet tools on declares them in BOTH formats", [names() count]==8 && [on count]==8 && [on containsObject:@"webSearch"] && [on containsObject:@"gitClone"]);
+   CHECK("tools: enabled tool validates its arguments", [[AGAgentTools executeToolNamed:@"webSearch" arguments:nil workspace:ws isCancelled:nil] hasPrefix:@"Error: 'query'"] && [[AGAgentTools executeToolNamed:@"downloadFile" arguments:nil workspace:ws isCancelled:nil] hasPrefix:@"Error: 'url'"] && [[AGAgentTools executeToolNamed:@"gitClone" arguments:nil workspace:ws isCancelled:nil] hasPrefix:@"Error: 'url'"]);
+   [AGToolSettings setTool:@"readFile" enabled:NO];
+   CHECK("tools: a workspace tool can be switched off too (not declared, not callable)", ![names() containsObject:@"readFile"] && [names() count]==7 && [[AGAgentTools executeToolNamed:@"readFile" arguments:[NSDictionary dictionaryWithObject:@"e.m" forKey:@"filepath"] workspace:ws isCancelled:nil] hasPrefix:@"Error: Unknown tool"]);
+   for(NSString *t in [AGToolSettings allToolNames]) [AGToolSettings setTool:t enabled:NO];
+   CHECK("tools: all off -> no tools block at all, in either format", [[AGAgentTools toolDeclarations] count]==0 && [[AGAgentTools openAIToolDeclarations] count]==0);
+   CHECK("tools: unknown names are never enabled", ![AGToolSettings isToolEnabled:@"rm_rf"] && ![AGToolSettings isToolEnabled:nil]);
+   for(NSString *t in [AGToolSettings allToolNames]) [[NSUserDefaults standardUserDefaults] removeObjectForKey:[@"ag_tool_" stringByAppendingString:t]];
+   CHECK("tools: removing the saved values restores the defaults (5 on, 3 off)", [names() count]==5); }
  NSString *decl=[[AGAgentTools toolDeclarations] description]; printf("tool declaration size: %lu chars (~%lu tokens, sent every request)\n",(unsigned long)[decl length],(unsigned long)[decl length]/4);
  printf("\n%s (%d failures)\n", fails?"SOME FAILED":"ALL PASSED", fails); return fails; }}

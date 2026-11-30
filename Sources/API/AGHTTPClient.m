@@ -50,6 +50,41 @@ static int AGProgressCallback(void *userdata, double dltotal, double dlnow, doub
 	return (t->cancelled != NULL && t->cancelled()) ? 1 : 0;
 }
 
+typedef struct {
+	FILE *file;
+	unsigned long long written, maxBytes;
+	BOOL overflow, writeFailed;
+	char location[2048];
+	BOOL (^cancelled)(void);
+} AGDownload;
+
+static size_t AGDownloadWrite(void *ptr, size_t size, size_t nmemb, void *userdata) {
+	AGDownload *d = (AGDownload *)userdata;
+	size_t real = size * nmemb;
+	if (d->written + real > d->maxBytes) { d->overflow = YES; return 0; }
+	if (fwrite(ptr, 1, real, d->file) != real) { d->writeFailed = YES; return 0; }
+	d->written += real;
+	return real;
+}
+
+static size_t AGDownloadHeader(char *buffer, size_t size, size_t nitems, void *userdata) {
+	AGDownload *d = (AGDownload *)userdata;
+	size_t real = size * nitems;
+	static const char name[] = "location:";
+	if (real > sizeof(name) - 1 && strncasecmp(buffer, name, sizeof(name) - 1) == 0) {
+		size_t i = sizeof(name) - 1, n = 0;
+		while (i < real && (buffer[i] == ' ' || buffer[i] == '\t')) i++;
+		while (i < real && n < sizeof(d->location) - 1 && buffer[i] != '\r' && buffer[i] != '\n') d->location[n++] = buffer[i++];
+		d->location[n] = '\0';
+	}
+	return real;
+}
+
+static int AGDownloadProgress(void *userdata, double dltotal, double dlnow, double ultotal, double ulnow) {
+	AGDownload *d = (AGDownload *)userdata;
+	return (d->cancelled != NULL && d->cancelled()) ? 1 : 0;
+}
+
 @implementation AGHTTPClient
 
 + (BOOL)isInsecureTLSEnabled {
@@ -172,6 +207,96 @@ static int AGProgressCallback(void *userdata, double dltotal, double dlnow, doub
 	}
 	if (transfer.memory != NULL) free(transfer.memory);
 	return data;
+}
+
++ (BOOL)downloadURL:(NSURL *)url toPath:(NSString *)path maxBytes:(unsigned long long)maxBytes
+        isCancelled:(BOOL (^)(void))cancelled status:(NSInteger *)statusp location:(NSString **)locationp
+       bytesWritten:(unsigned long long *)writtenp error:(NSError **)errorp {
+	NSString *scheme = [[url scheme] lowercaseString];
+	BOOL isHTTPS = [scheme isEqualToString:@"https"];
+	if (!isHTTPS && ![scheme isEqualToString:@"http"]) {
+		if (errorp) *errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:-2 userInfo:[NSDictionary dictionaryWithObject:@"Only http and https addresses are allowed." forKey:NSLocalizedDescriptionKey]];
+		return NO;
+	}
+	BOOL insecure = [self isInsecureTLSEnabled];
+	NSString *caPath = nil;
+	if (isHTTPS && !insecure) {
+		caPath = [[NSUserDefaults standardUserDefaults] stringForKey:@"ag_ca_bundle_path"];
+		if ([caPath length] == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:caPath]) caPath = [[NSBundle mainBundle] pathForResource:@"cacert" ofType:@"pem"];
+		if (caPath == nil) {
+			if (errorp) *errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:-1 userInfo:[NSDictionary dictionaryWithObject:
+				@"cacert.pem is missing from the app bundle, so HTTPS certificates cannot be verified." forKey:NSLocalizedDescriptionKey]];
+			return NO;
+		}
+	}
+
+	AGDownload download;
+	memset(&download, 0, sizeof(download));
+	download.maxBytes = maxBytes;
+	download.cancelled = cancelled;
+	download.file = fopen([path fileSystemRepresentation], "wb");
+	if (download.file == NULL) {
+		if (errorp) *errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:-3 userInfo:[NSDictionary dictionaryWithObject:@"Could not create the destination file." forKey:NSLocalizedDescriptionKey]];
+		return NO;
+	}
+
+	CURL *curl = curl_easy_init();
+	if (curl == NULL) {
+		fclose(download.file);
+		if (errorp) *errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:1 userInfo:[NSDictionary dictionaryWithObject:@"Could not initialise the network library." forKey:NSLocalizedDescriptionKey]];
+		return NO;
+	}
+	curl_easy_setopt(curl, CURLOPT_URL, [[url absoluteString] UTF8String]);
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 20L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 1800L);
+	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+	curl_easy_setopt(curl, CURLOPT_ENCODING, "");
+	curl_easy_setopt(curl, CURLOPT_USERAGENT, "Agentic/1.0 (iOS 6)");
+	curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+	if (isHTTPS) {
+		if (insecure) {
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+		} else {
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+			curl_easy_setopt(curl, CURLOPT_CAINFO, [caPath fileSystemRepresentation]);
+		}
+	}
+	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, AGDownloadWrite);
+	curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&download);
+	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, AGDownloadHeader);
+	curl_easy_setopt(curl, CURLOPT_HEADERDATA, (void *)&download);
+	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, AGDownloadProgress);
+	curl_easy_setopt(curl, CURLOPT_PROGRESSDATA, (void *)&download);
+
+	int result = (int)curl_easy_perform(curl);
+	long statusCode = 0;
+	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &statusCode);
+	curl_easy_cleanup(curl);
+	fclose(download.file);
+
+	if (statusp) *statusp = (NSInteger)statusCode;
+	if (writtenp) *writtenp = download.written;
+	if (locationp) *locationp = (download.location[0] != '\0') ? [NSString stringWithUTF8String:download.location] : nil;
+	if (result != 0) {
+		if (errorp) {
+			if (download.overflow) {
+				*errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:23 userInfo:[NSDictionary dictionaryWithObject:
+					[NSString stringWithFormat:@"The file is larger than the %llu MB limit; the download was stopped.", maxBytes / (1024ULL * 1024ULL)] forKey:NSLocalizedDescriptionKey]];
+			} else if (download.writeFailed) {
+				*errorp = [NSError errorWithDomain:AGHTTPErrorDomain code:23 userInfo:[NSDictionary dictionaryWithObject:@"Writing the file failed (disk full?)." forKey:NSLocalizedDescriptionKey]];
+			} else {
+				*errorp = [self errorForCurlCode:result tls:(isHTTPS && !insecure) overflow:NO];
+			}
+		}
+		return NO;
+	}
+	return YES;
 }
 
 @end

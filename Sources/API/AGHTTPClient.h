@@ -22,6 +22,20 @@ extern NSString * const AGHTTPErrorDomain;
                              error:(NSError **)error
                        isCancelled:(BOOL (^)(void))cancelled;
 
+/// Streams the body of a GET straight to `path` (never buffered in memory) so big files fit
+/// on a phone with little RAM. Redirects are NOT followed: a 3xx status and its Location header
+/// are returned so the caller can vet the next address. The file is written whatever the
+/// status is; the caller deletes it when `status` is not 2xx. Stops with an error once more
+/// than `maxBytes` arrive. Gives up when the speed stays under 1 KB/s for 30 s, or after 30 min.
++ (BOOL)downloadURL:(NSURL *)url
+             toPath:(NSString *)path
+           maxBytes:(unsigned long long)maxBytes
+        isCancelled:(BOOL (^)(void))cancelled
+             status:(NSInteger *)status
+           location:(NSString **)location
+       bytesWritten:(unsigned long long *)written
+              error:(NSError **)error;
+
 + (BOOL)isInsecureTLSEnabled;
 + (void)setInsecureTLSEnabled:(BOOL)enabled;
 

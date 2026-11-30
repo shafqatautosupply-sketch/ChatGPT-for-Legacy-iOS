@@ -1,0 +1,38 @@
+#import <Foundation/Foundation.h>
+
+/// Which model-facing tools are switched on. This is the single place that knows the
+/// tool names, so the declarations sent to the model, the dispatcher and the Settings
+/// screen cannot disagree.
+///
+/// A tool that is switched off is (1) left out of the declarations, so the model is never
+/// told it exists, and (2) refused by the dispatcher as an unknown tool, in case the model
+/// calls it anyway (for example from an old chat). Foundation-only.
+///
+/// Defaults: the five workspace tools are ON (the app behaved that way before this
+/// setting existed); the three internet tools are OFF until the user turns them on.
+extern NSString * const AGToolRunShellCommand;
+extern NSString * const AGToolReadFile;
+extern NSString * const AGToolWriteFile;
+extern NSString * const AGToolEditFile;
+extern NSString * const AGToolDeleteFile;
+extern NSString * const AGToolWebSearch;
+extern NSString * const AGToolDownloadFile;
+extern NSString * const AGToolGitClone;
+
+@interface AGToolSettings : NSObject
+
+/// Every tool, in display order, as dictionaries: name, title, summary, group
+/// ("Workspace" or "Internet"), default (NSNumber BOOL).
++ (NSArray *)allTools;
++ (NSArray *)allToolNames;
++ (NSDictionary *)infoForTool:(NSString *)name;
+
++ (BOOL)isToolEnabled:(NSString *)name;   // unknown names are never enabled
++ (void)setTool:(NSString *)name enabled:(BOOL)enabled;
++ (BOOL)isInternetTool:(NSString *)name;
+
+/// `agent_confirm_network`, default YES: ask before downloadFile / gitClone write anything.
++ (BOOL)confirmNetworkEnabled;
++ (void)setConfirmNetworkEnabled:(BOOL)enabled;
+
+@end
