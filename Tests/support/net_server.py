@@ -1,5 +1,6 @@
 # Local server for NetworkToolsTests: downloads, redirects, size limit, errors.
-import http.server, sys
+import http.server, sys, urllib.parse
+DDG = {"html": 0, "lite": 0, "warm_html": 0, "warm_lite": 0}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body=b'', ctype='application/octet-stream', extra=None):
@@ -8,7 +9,7 @@ class H(http.server.BaseHTTPRequestHandler):
         for k, v in (extra or {}).items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
-        p = self.path
+        p = self.path.split('?')[0]
         if p == '/file.bin': self.send(200, b'hello download')
         elif p == '/redir': self.send(302, extra={'Location': '/file.bin'})
         elif p == '/loop': self.send(302, extra={'Location': '/loop'})
@@ -16,6 +17,33 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == '/nf': self.send(404, b'nope')
         elif p == '/page': self.send(200, b'<!DOCTYPE html><html><body>sign in</body></html>', 'text/html')
         elif p.startswith('/dl/'): self.send(200, b'named')
+        elif p in ('/ddg/html/', '/ddg/lite/'):
+            DDG['warm_' + p.split('/')[2]] += 1
+            self.send(200, b'<html><form>search</form></html>', 'text/html', {'Set-Cookie': 'sid=abc; Path=/'})
+        elif p == '/ddg/count':
+            self.send(200, ('html=%d lite=%d warm_html=%d warm_lite=%d' % (DDG['html'], DDG['lite'], DDG['warm_html'], DDG['warm_lite'])).encode(), 'text/plain')
         elif p == '/repo.tar.gz': self.send(200, open('/tmp/agnet/repo.tar.gz', 'rb').read())
         else: self.send(404, b'?')
+def do_POST(self):
+    raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+    p = self.path
+    if p not in ('/ddg/html/', '/ddg/lite/'): return self.send(404, b'?')
+    kind = p.split('/')[2]
+    q = urllib.parse.parse_qs(raw.decode()).get('q', [''])[0]
+    DDG[kind] += 1
+    h = self.headers
+    bad = []
+    if 'Firefox' not in h.get('User-Agent', ''): bad.append('user-agent')
+    if not h.get('Referer', '').endswith(p): bad.append('referer')
+    if not h.get('Origin', '').startswith('http://127.0.0.1'): bad.append('origin')
+    if 'sid=abc' not in h.get('Cookie', ''): bad.append('cookie')
+    if bad: return self.send(418, ('not a browser-like request: ' + ','.join(bad)).encode(), 'text/plain')
+    if 'blockall' in q or ('blockhtml' in q and kind == 'html'): return self.send(202, b'<html>home</html>', 'text/html')
+    if 'empty' in q: return self.send(200, b'<html>No results.</html>', 'text/html')
+    if kind == 'html':
+        body = ''.join('<div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%%3A%%2F%%2Fexample.com%%2Fhtml%d&amp;rut=x">Result html %d</a><a class="result__snippet" href="#">Snippet html %d</a></div>' % (n, n, n) for n in (1, 2))
+    else:
+        body = ''.join('<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%%3A%%2F%%2Fexample.com%%2Flite%d&amp;rut=y" class=\'result-link\'>Result lite %d</a></td></tr><tr><td class=\'result-snippet\'>Snippet lite %d</td></tr>' % (n, n, n) for n in (1, 2))
+    self.send(200, ('<html>' + body + '</html>').encode(), 'text/html')
+H.do_POST = do_POST
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1]) if len(sys.argv) > 1 else 18765), H).serve_forever()

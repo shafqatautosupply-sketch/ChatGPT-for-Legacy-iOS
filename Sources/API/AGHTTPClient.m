@@ -117,6 +117,14 @@ static int AGDownloadProgress(void *userdata, double dltotal, double dlnow, doub
                  returningResponse:(NSURLResponse **)responsep
                              error:(NSError **)errorp
                        isCancelled:(BOOL (^)(void))cancelled {
+	return [self sendSynchronousRequest:request returningResponse:responsep error:errorp isCancelled:cancelled cookieFile:nil];
+}
+
++ (NSData *)sendSynchronousRequest:(NSURLRequest *)request
+                 returningResponse:(NSURLResponse **)responsep
+                             error:(NSError **)errorp
+                       isCancelled:(BOOL (^)(void))cancelled
+                        cookieFile:(NSString *)cookieFile {
 	BOOL isHTTPS = [[[[request URL] scheme] lowercaseString] isEqualToString:@"https"];
 	BOOL insecure = [self isInsecureTLSEnabled];
 	NSString *caPath = nil;
@@ -149,6 +157,10 @@ static int AGDownloadProgress(void *userdata, double dltotal, double dlnow, doub
 	NSTimeInterval timeout = [request timeoutInterval];
 	curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)((timeout > 1.0) ? timeout : 120.0));
 	curl_easy_setopt(curl, CURLOPT_ENCODING, ""); // all encodings libcurl was built with (gzip via the bundled libz)
+	if ([cookieFile length] > 0) {   // read the saved cookies, and write them back when the handle is closed
+		curl_easy_setopt(curl, CURLOPT_COOKIEFILE, [cookieFile fileSystemRepresentation]);
+		curl_easy_setopt(curl, CURLOPT_COOKIEJAR, [cookieFile fileSystemRepresentation]);
+	}
 
 	if (!isHTTPS) {
 		// plain http: nothing to verify (the settings screen warns about sending a key this way)

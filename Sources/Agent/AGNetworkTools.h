@@ -14,6 +14,13 @@
 /// gitClone fetches a SNAPSHOT of a public GitHub repository (the tar.gz archive GitHub serves),
 /// unpacked in-process with the bundled libcurl and zlib. There is no git binary and no .git
 /// folder. Symlinks and any `.git` entry in the archive are skipped.
+///
+/// webSearch uses DuckDuckGo's two no-JavaScript pages (html and lite), one as the fallback for the
+/// other. Requests look like an ordinary browser session (the search form is opened first, cookies
+/// are kept, Referer/Origin are sent), are spaced at least AGSearchMinGap seconds apart, and
+/// identical queries are answered from a 5-minute cache. When a page answers with a block (HTTP
+/// 202/403/429 or a challenge page) the other page is tried; when both block, searching pauses
+/// (2 minutes, doubling up to 15) and the tool says so instead of hitting DuckDuckGo again.
 @interface AGNetworkTools : NSObject
 
 + (NSString *)webSearch:(NSString *)query maxResults:(NSInteger)maxResults isCancelled:(BOOL (^)(void))cancelled;
@@ -30,12 +37,23 @@
                     workspace:(NSString *)workspace
                   isCancelled:(BOOL (^)(void))cancelled;
 
+// --- Test hooks for webSearch (the app never calls these) ---
+
+/// Points webSearch at other pages ([{name: @"html"|@"lite", url}]; nil = DuckDuckGo's), and sets the
+/// spacing, the first pause after a double block, and the cookie file. Also clears all search state.
++ (void)configureSearchForTestingEndpoints:(NSArray *)endpoints minGap:(NSTimeInterval)minGap blockCooldown:(NSTimeInterval)cooldown cookieFile:(NSString *)cookieFile;
+
 // --- Pure helpers (public so the host tests can reach them) ---
 
 /// nil if `url` may be fetched, otherwise the reason (scheme, local/private address).
 + (NSString *)addressProblemForURL:(NSURL *)url;
-/// [{title, url, snippet}] from DuckDuckGo's HTML results page.
+/// [{title, url, snippet}] from DuckDuckGo's html results page.
 + (NSArray *)parseSearchResultsHTML:(NSString *)html;
+/// Same for either of DuckDuckGo's no-JavaScript pages: kind is @"html" or @"lite".
++ (NSArray *)parseSearchResultsHTML:(NSString *)html kind:(NSString *)kind;
+/// nil when the page is a normal answer (results, or a genuine "no results"); otherwise why it is
+/// not usable: a block (HTTP 202/403/429, or a challenge page) or an unrecognised page.
++ (NSString *)searchProblemForStatus:(NSInteger)status html:(NSString *)html resultCount:(NSUInteger)count blocked:(BOOL *)blocked;
 + (NSString *)plainTextFromHTML:(NSString *)html;
 /// {owner, repo, branch?} from a github.com URL, or nil.
 + (NSDictionary *)gitHubRepositoryFromURLString:(NSString *)urlString;

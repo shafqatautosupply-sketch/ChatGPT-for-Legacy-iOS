@@ -37,7 +37,7 @@ Tools: `runShellCommand`, `readFile` (line ranges, tells you where to continue),
 ### Tools (Settings > Agent > Tools)
 Every tool has a switch. A tool that is off is **not shown to the model** and cannot be used. The workspace tools
 above are on by default. Three internet tools are off until you switch them on:
-- `webSearch`: searches the web (DuckDuckGo). Your search words leave the phone. Results are untrusted text.
+- `webSearch`: searches the web with DuckDuckGo (no key). It uses DuckDuckGo's two no-JavaScript pages, html and lite, and falls back from one to the other. Searches are spaced at least 6 seconds apart, the same query is answered from a 5-minute cache, and if both pages block automated searches it pauses for 2 minutes (doubling, up to 15) and tells the model not to retry. Your search words leave the phone. Results are untrusted text.
 - `downloadFile`: saves a file from an http(s) address into the workspace (100 MB limit; redirects are followed
   and re-checked). Addresses on the phone or on a private network are refused.
 - `gitClone`: fetches a **public GitHub** repository into the workspace as a snapshot of its files. There is no

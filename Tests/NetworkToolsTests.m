@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "AGNetworkTools.h"
+#import "AGHTTPClient.h"
 #import "AGToolSettings.h"
 #import "AGApproval.h"
 #import "AGGuardrails.h"
@@ -9,6 +10,11 @@ static int fails = 0;
 #define CHECK(name, ...) do{ BOOL ok=(__VA_ARGS__); printf("%s %s\n", ok?"PASS":"FAIL", name); if(!ok)fails++; }while(0)
 #define WS @"/tmp/agnet/ws"
 #define BASE @"http://127.0.0.1:18765"
+
+static NSString *Counts(void){   // plain libcurl fetch: GNUstep's own URL loading caches, which would hide new requests
+  NSData *d = [AGHTTPClient sendSynchronousRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:BASE @"/ddg/count"]] returningResponse:NULL error:NULL isCancelled:nil];
+  return d ? [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] autorelease] : nil; }
+static BOOL Has(NSString *s, NSString *t){ return [s rangeOfString:t].location != NSNotFound; }
 
 static BOOL Exists(NSString *p){ struct stat st; return lstat([p fileSystemRepresentation], &st) == 0; }
 static NSString *Slurp(NSString *p){ return [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil]; }
@@ -43,6 +49,55 @@ int main(){ @autoreleasepool {
   CHECK("search parse: title, decoded url, snippet", [[[res objectAtIndex:0] objectForKey:@"title"] isEqual:@"Example Title & more"] && [[[res objectAtIndex:0] objectForKey:@"url"] isEqual:@"https://example.com/a?x=1&y=2"] && [[[res objectAtIndex:0] objectForKey:@"snippet"] isEqual:@"A snippet here 'ok' \"q\""]);
   CHECK("search parse: direct link + div snippet", [[[res objectAtIndex:1] objectForKey:@"url"] isEqual:@"https://foo.org/page"] && [[[res objectAtIndex:1] objectForKey:@"snippet"] isEqual:@"Second one"]);
   CHECK("search parse: empty/garbage page gives none", [[AGNetworkTools parseSearchResultsHTML:@"<html>captcha</html>"] count] == 0);
+  NSString *lite = @"<table><tr><td>1.&nbsp;</td><td><a rel=\"nofollow\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fl1&amp;rut=y\" class='result-link'>Lite <b>one</b></a></td></tr>"
+    "<tr><td>&nbsp;</td><td class='result-snippet'>First &amp; snippet</td></tr><tr><td><span class='link-text'>example.com</span></td></tr>"
+    "<tr><td><a rel=\"nofollow\" class=\"result-link\" href='https://foo.org/l2'>Lite two</a></td></tr><tr><td class='result-snippet'>Second</td></tr></table>";
+  NSArray *lr = [AGNetworkTools parseSearchResultsHTML:lite kind:@"lite"];
+  CHECK("lite parse: 2 results, either quote style, title/url/snippet",
+        [lr count] == 2 && [[[lr objectAtIndex:0] objectForKey:@"url"] isEqual:@"https://example.com/l1"] && [[[lr objectAtIndex:0] objectForKey:@"title"] isEqual:@"Lite one"]
+        && [[[lr objectAtIndex:0] objectForKey:@"snippet"] isEqual:@"First & snippet"] && [[[lr objectAtIndex:1] objectForKey:@"url"] isEqual:@"https://foo.org/l2"] && [[[lr objectAtIndex:1] objectForKey:@"snippet"] isEqual:@"Second"]);
+  CHECK("parse: each page kind ignores the other kind's markup", [[AGNetworkTools parseSearchResultsHTML:lite kind:@"html"] count] == 0 && [[AGNetworkTools parseSearchResultsHTML:html kind:@"lite"] count] == 0);
+  BOOL blk = NO;
+  CHECK("block check: results mean fine", [AGNetworkTools searchProblemForStatus:200 html:@"x" resultCount:3 blocked:&blk] == nil && !blk);
+  CHECK("block check: HTTP 202 / 403 / 429 are blocks", [AGNetworkTools searchProblemForStatus:202 html:@"<html>home</html>" resultCount:0 blocked:&blk] != nil && blk
+        && [AGNetworkTools searchProblemForStatus:403 html:@"" resultCount:0 blocked:&blk] != nil && blk && [AGNetworkTools searchProblemForStatus:429 html:@"" resultCount:0 blocked:&blk] != nil && blk);
+  CHECK("block check: a challenge page with HTTP 200 is a block", [AGNetworkTools searchProblemForStatus:200 html:@"Unfortunately, bots use DuckDuckGo too." resultCount:0 blocked:&blk] != nil && blk);
+  CHECK("block check: a genuine 'No results' page is not a problem", [AGNetworkTools searchProblemForStatus:200 html:@"<html>No results.</html>" resultCount:0 blocked:&blk] == nil && !blk);
+  CHECK("block check: unknown page / HTTP 500 are problems but not blocks", [AGNetworkTools searchProblemForStatus:200 html:@"<html>??</html>" resultCount:0 blocked:&blk] != nil && !blk
+        && [AGNetworkTools searchProblemForStatus:500 html:@"oops" resultCount:0 blocked:&blk] != nil && !blk);
+
+  // ---- web search against the fake DuckDuckGo pages ----
+  NSString *cookieFile = @"/tmp/agnet/ddg-cookies.txt";
+  NSArray *pages = [NSArray arrayWithObjects:
+    [NSDictionary dictionaryWithObjectsAndKeys:@"html", @"name", BASE @"/ddg/html/", @"url", nil],
+    [NSDictionary dictionaryWithObjectsAndKeys:@"lite", @"name", BASE @"/ddg/lite/", @"url", nil], nil];
+  [AGNetworkTools configureSearchForTestingEndpoints:pages minGap:0.0 blockCooldown:1.0 cookieFile:cookieFile];
+  NSString *s1 = [AGNetworkTools webSearch:@"theos tweak" maxResults:5 isCancelled:nil];
+  CHECK("search: html page answers (browser-like headers + cookie accepted by the server)", Has(s1, @"https://example.com/html1") && Has(s1, @"Snippet html 1") && Has(s1, @"untrusted") && !Has(s1, @"Error"));
+  CHECK("search: the form is opened once, then the search is sent", [Counts() isEqual:@"html=1 lite=0 warm_html=1 warm_lite=0"]);
+  NSString *s2 = [AGNetworkTools webSearch:@"Theos Tweak" maxResults:5 isCancelled:nil];
+  CHECK("search: a repeated query comes from the cache, no new request", Has(s2, @"https://example.com/html2") && [Counts() isEqual:@"html=1 lite=0 warm_html=1 warm_lite=0"]);
+  CHECK("search: max_results limits the list", !Has([AGNetworkTools webSearch:@"theos tweak" maxResults:1 isCancelled:nil], @"html2"));
+  NSString *s3 = [AGNetworkTools webSearch:@"blockhtml one" maxResults:5 isCancelled:nil];
+  CHECK("search: html blocked (202) -> the lite page answers instead", Has(s3, @"https://example.com/lite1") && Has(s3, @"Snippet lite 1") && [Counts() isEqual:@"html=2 lite=1 warm_html=1 warm_lite=1"]);
+  NSString *s4 = [AGNetworkTools webSearch:@"another query" maxResults:5 isCancelled:nil];
+  CHECK("search: the page that worked last is tried first", Has(s4, @"https://example.com/lite1") && [Counts() isEqual:@"html=2 lite=2 warm_html=1 warm_lite=1"]);
+  NSString *s5 = [AGNetworkTools webSearch:@"blockall now" maxResults:5 isCancelled:nil];
+  CHECK("search: both pages blocked -> error that says paused and not to retry", [s5 hasPrefix:@"Error:"] && Has(s5, @"paused for") && Has(s5, @"Do not retry") && [Counts() isEqual:@"html=3 lite=3 warm_html=1 warm_lite=1"]);
+  NSString *s6 = [AGNetworkTools webSearch:@"fresh query" maxResults:5 isCancelled:nil];
+  CHECK("search: while paused no request is sent", [s6 hasPrefix:@"Error:"] && Has(s6, @"paused for another") && [Counts() isEqual:@"html=3 lite=3 warm_html=1 warm_lite=1"]);
+  [NSThread sleepForTimeInterval:1.3];
+  NSString *s7 = [AGNetworkTools webSearch:@"after the pause" maxResults:5 isCancelled:nil];
+  CHECK("search: works again once the pause is over", Has(s7, @"https://example.com/") && ![s7 hasPrefix:@"Error"]);
+  CHECK("search: a genuine empty answer says no results", [[AGNetworkTools webSearch:@"empty thing" maxResults:5 isCancelled:nil] hasPrefix:@"No results for"]);
+  NSString *before = Counts();
+  CHECK("search: cancelled before sending anything", [[AGNetworkTools webSearch:@"never sent" maxResults:5 isCancelled:^BOOL{ return YES; }] isEqual:@"[cancelled]"] && [Counts() isEqual:before]);
+  [AGNetworkTools configureSearchForTestingEndpoints:pages minGap:0.6 blockCooldown:1.0 cookieFile:cookieFile];
+  NSTimeInterval t0 = [NSDate timeIntervalSinceReferenceDate];
+  [AGNetworkTools webSearch:@"spacing one" maxResults:5 isCancelled:nil];
+  CHECK("search: requests keep the minimum gap (form, then search)", [NSDate timeIntervalSinceReferenceDate] - t0 >= 0.55);
+  [AGNetworkTools configureSearchForTestingEndpoints:nil minGap:6.0 blockCooldown:120.0 cookieFile:nil];
+
   CHECK("search: empty query is an error", [[AGNetworkTools webSearch:@"   " maxResults:5 isCancelled:nil] hasPrefix:@"Error"]);
 
   // ---- GitHub URLs ----

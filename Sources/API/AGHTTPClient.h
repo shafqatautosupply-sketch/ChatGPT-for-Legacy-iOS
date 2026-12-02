@@ -22,6 +22,15 @@ extern NSString * const AGHTTPErrorDomain;
                              error:(NSError **)error
                        isCancelled:(BOOL (^)(void))cancelled;
 
+/// Same, with cookies kept in `cookieFile` (Netscape format): cookies the server sets are saved
+/// there and sent back on the next request that uses the same file. nil = no cookies at all (the
+/// default for every other call). Used by webSearch so its requests carry a browser-like session.
++ (NSData *)sendSynchronousRequest:(NSURLRequest *)request
+                 returningResponse:(NSURLResponse **)response
+                             error:(NSError **)error
+                       isCancelled:(BOOL (^)(void))cancelled
+                        cookieFile:(NSString *)cookieFile;
+
 /// Streams the body of a GET straight to `path` (never buffered in memory) so big files fit
 /// on a phone with little RAM. Redirects are NOT followed: a 3xx status and its Location header
 /// are returned so the caller can vet the next address. The file is written whatever the

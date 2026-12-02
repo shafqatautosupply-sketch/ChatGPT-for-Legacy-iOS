@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **Internet tools and Settings > Tools.** New tools the model can use: `webSearch` (DuckDuckGo, no key),
+- **Internet tools and Settings > Tools.** New tools the model can use: `webSearch` (DuckDuckGo, no key; its html and lite pages are used as fallbacks for each other, with browser-like requests, spacing, a 5-minute cache and a pause after blocks),
   `downloadFile` (http/https into the workspace, 100 MB limit, redirects re-checked) and `gitClone` (a snapshot of a
   public GitHub repository: the tar.gz archive is unpacked in-process with the bundled libcurl and zlib; there is no
   `.git` folder and no git binary is needed). Settings > Agent > **Tools** lists every tool with a switch. A tool
