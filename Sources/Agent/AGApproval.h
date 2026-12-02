@@ -35,10 +35,20 @@ extern NSString * const AGApprovalPendingChangedNotification;
 + (NSString *)pendingTitle;
 
 // --- Settings (NSUserDefaults) ---
+/// `agent_disable_all_prompts`, default NO. Master switch (Settings > Tools & Permissions): while it is on,
+/// every confirmCode / confirmDelete / confirmNetwork check below answers NO, so nothing asks. The individual
+/// switches keep their saved values and come back when this is switched off again.
++ (BOOL)allPromptsDisabled;
++ (void)setAllPromptsDisabled:(BOOL)disabled;
 /// `agent_confirm_code`, default YES: ask before make / python.
 + (BOOL)confirmCodeEnabled;
 /// `agent_confirm_delete`, default YES: ask before moving something to the trash.
 + (BOOL)confirmDeleteEnabled;
+/// The stored value of the two switches above, ignoring the master switch (what the Settings rows show when it is off).
++ (BOOL)storedConfirmCode;
++ (BOOL)storedConfirmDelete;
++ (void)setStoredConfirmCode:(BOOL)on;
++ (void)setStoredConfirmDelete:(BOOL)on;
 /// Seconds to wait for an answer before treating it as "deny" (default 600).
 + (NSTimeInterval)timeout;
 

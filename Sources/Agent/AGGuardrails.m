@@ -14,15 +14,24 @@ static NSString * const AGDefaultTheosDir = @"/var/mobile/theos";
 	// `dpkg-trigger` are deliberately NOT in the defaults any more. They can be
 	// added back under Settings > Agent Guardrails > Allowed Binaries.
 	return [NSArray arrayWithObjects:
-		@"make", @"clang", @"clang-3.7", @"cc", @"c++", @"as", @"ld", @"lipo", @"strip",
+		@"make", @"clang", @"clang++", @"clang-3.7", @"cc", @"c++", @"as", @"ld", @"ar", @"ranlib", @"lipo", @"strip",
 		@"python", @"python3",   // always behind a confirmation prompt, see AGApproval
 		@"dpkg-deb", @"dpkg-query", @"dpkg-split", @"redeb",
 		@"ldid", @"codesign_allocate", @"class-dump", @"classdump-dyld", @"machocheck",
+		@"nm", @"otool", @"size", @"strings", @"plutil", @"sw_vers",   // read-only Mach-O / plist inspection
 		@"echo", @"cat", @"ls", @"cp", @"mv", @"mkdir", @"touch", @"ln",
 		@"rm",   // only runs inside the kernel sandbox (AGSandbox) and behind a confirmation prompt
 		@"grep", @"egrep", @"fgrep", @"find", @"sed", @"awk", @"gawk", @"tar", @"zip", @"unzip",
 		@"7z", @"7za", @"gzip", @"gunzip", @"bzip2", @"xz", @"diff", @"patch", @"date", @"uname",
-		@"basename", @"dirname", @"head", @"tail", @"wc", @"sort", @"uniq", @"stat", nil];
+		@"basename", @"dirname", @"head", @"tail", @"wc", @"sort", @"uniq", @"stat",
+		@"pwd", @"cut", @"tr", @"tac", @"rev", @"nl", @"fold", @"paste", @"join", @"comm", @"cmp", @"seq", @"jq",
+		@"od", @"hexdump", @"xxd", @"file", @"du", @"df", @"which", @"realpath", @"readlink", @"sleep",
+		@"md5", @"md5sum", @"shasum", @"sha1sum", @"sha256sum", @"cksum",
+		@"chmod",   // e.g. chmod +x build.sh; arguments are path-checked like mv/touch (see validateArgv)
+		nil];
+	// Deliberately NOT here: env, xargs, nohup, time, nice, sh, bash (they start other programs, which would
+	// bypass this list and the make/python confirmation), curl, wget, git, ssh, scp (network: the model has
+	// downloadFile / gitClone, which ask first), cycript, dpkg, apt.
 }
 
 + (NSArray *)defaultHardBlockPaths {
@@ -198,7 +207,7 @@ static BOOL AGRegexMatches(NSString *pattern, NSString *text) {
 		exact = [NSArray arrayWithObject:@"-TT"];
 	} else if ([bin isEqualToString:@"date"]) {
 		exact = [NSArray arrayWithObjects:@"-s", @"--set", nil];
-	} else if ([bin isEqualToString:@"clang"] || [bin isEqualToString:@"clang-3.7"] ||
+	} else if ([bin isEqualToString:@"clang"] || [bin isEqualToString:@"clang++"] || [bin isEqualToString:@"clang-3.7"] ||
 			   [bin isEqualToString:@"cc"] || [bin isEqualToString:@"c++"]) {
 		// Compiler plugins and wrappers execute arbitrary code at compile time.
 		exact = [NSArray arrayWithObjects:@"-load", @"-wrapper", @"-Xclang", nil];
@@ -275,7 +284,7 @@ static BOOL AGRegexMatches(NSString *pattern, NSString *text) {
 	}
 
 	// Which commands write to which argument positions (protects Theos internals).
-	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", nil];
+	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", nil];
 	BOOL writesLast = [bin isEqualToString:@"cp"] || [bin isEqualToString:@"ln"];
 
 	NSUInteger lastNonOption = NSNotFound;

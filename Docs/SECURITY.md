@@ -143,10 +143,13 @@ the switch is on. What it protects and what it does not:
   request. The page is a single file with a content security policy that allows no outside resources.
 
 ## Internet tools (unreleased)
-`webSearch`, `downloadFile` and `gitClone` are OFF by default and can be switched on and off in Settings > Tools. A
-tool that is off is not declared to the model and is refused by the dispatcher.
+`webSearch`, `downloadFile` and `gitClone` are ON by default (so a new user can use them straight away) and can be switched
+off in Settings > Tools & Permissions. A tool that is off is not declared to the model and is refused by the dispatcher.
 - **What can leave the phone:** search words, and any address the model asks for (a prompt-injected model can put
-  data into a query or a URL). That is why they are opt-in, and why downloads ask first by default.
+  data into a query or a URL). That is why downloads and clones ask first by default, and why each tool has its own switch.
+- **Disable all prompts** (Settings > Tools & Permissions, default OFF, shown with a warning) removes the questions for
+  make/python/rm, deleting files and downloading/cloning in one step. With it on, a prompt-injected model can do those
+  things without you seeing them. The workspace sandbox and path jail still apply.
 - **Where it can write:** only inside the workspace (the usual path jail); a download goes to `<name>.agpart` and is
   renamed on success. Size limits: 100 MB per download (`ag_download_max_mb`), 200 MB archive, 300 MB / 50,000 files
   unpacked.

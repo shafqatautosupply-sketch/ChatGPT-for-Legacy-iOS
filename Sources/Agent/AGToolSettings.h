@@ -8,8 +8,10 @@
 /// told it exists, and (2) refused by the dispatcher as an unknown tool, in case the model
 /// calls it anyway (for example from an old chat). Foundation-only.
 ///
-/// Defaults: the five workspace tools are ON (the app behaved that way before this
-/// setting existed); the three internet tools are OFF until the user turns them on.
+/// Defaults: all eight tools are ON, so a new user can ask the model to search, download or
+/// clone straight away. The three internet tools stay safe because downloadFile / gitClone
+/// ask on the phone before saving anything (`agent_confirm_network`, default YES) and write
+/// only inside the workspace; webSearch only sends the search words out.
 extern NSString * const AGToolRunShellCommand;
 extern NSString * const AGToolReadFile;
 extern NSString * const AGToolWriteFile;
@@ -32,7 +34,10 @@ extern NSString * const AGToolGitClone;
 + (BOOL)isInternetTool:(NSString *)name;
 
 /// `agent_confirm_network`, default YES: ask before downloadFile / gitClone write anything.
+/// Answers NO while AGApproval's master switch (disable all prompts) is on.
 + (BOOL)confirmNetworkEnabled;
+/// The stored value, ignoring the master switch (what the Settings row shows when it is off).
++ (BOOL)storedConfirmNetwork;
 + (void)setConfirmNetworkEnabled:(BOOL)enabled;
 
 @end

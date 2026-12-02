@@ -16,6 +16,7 @@ Agentic_CFLAGS = -Wno-error \
 	-ISources/Storage -ISources/UI -ISources/Support -ISources/Web \
 	-IVendor/curl/include
 Agentic_LDFLAGS = \
+	-Wl,-w \
 	Vendor/curl/lib/libcurl.a \
 	Vendor/curl/lib/libssl.a \
 	Vendor/curl/lib/libcrypto.a \

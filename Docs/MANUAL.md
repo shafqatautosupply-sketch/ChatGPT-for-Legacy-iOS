@@ -34,18 +34,28 @@ and `&&` chains. Pipes, redirects, `;`, `$(...)`, backticks and `$VAR` are refus
 Tools: `runShellCommand`, `readFile` (line ranges, tells you where to continue), `writeFile`, `editFile`
 (exact replace, cheapest way to change a file).
 
-### Tools (Settings > Agent > Tools)
-Every tool has a switch. A tool that is off is **not shown to the model** and cannot be used. The workspace tools
-above are on by default. Three internet tools are off until you switch them on:
+### Tools & Permissions (Settings > Agent > Tools & Permissions)
+One screen holds every tool switch, every "ask me before" switch and the **Disable all prompts** switch.
+A tool that is off is **not shown to the model** and cannot be used. All tools are on by default, including three
+internet tools (they ask before they save anything, see below):
 - `webSearch`: searches the web with DuckDuckGo (no key). It uses DuckDuckGo's two no-JavaScript pages, html and lite, and falls back from one to the other. Searches are spaced at least 6 seconds apart, the same query is answered from a 5-minute cache, and if both pages block automated searches it pauses for 2 minutes (doubling, up to 15) and tells the model not to retry. Your search words leave the phone. Results are untrusted text.
 - `downloadFile`: saves a file from an http(s) address into the workspace (100 MB limit; redirects are followed
   and re-checked). Addresses on the phone or on a private network are refused.
 - `gitClone`: fetches a **public GitHub** repository into the workspace as a snapshot of its files. There is no
   `.git` folder, so git commands do not work in it. Symlinks are skipped.
-With *Ask before downloading* on (default), `downloadFile` and `gitClone` ask on the phone before saving anything.
+**Ask me before** (all on by default): *Running make / python*, *Deleting files*, *Downloading & cloning*. Each asks on the
+phone; with no answer in 10 minutes the action is not done.
+
+**Disable all prompts** (off by default) turns every question above off at once, so the model can run make and
+python, delete files and download or clone without asking. Switching it on shows a warning. Your three choices above
+are kept and come back when you switch it off again. Commands still run inside the workspace sandbox.
 
 ## 4. Settings
-**Agent Guardrails & Workspace**
+The main Settings screen holds the everyday switches (Model, Agent Mode, Tools & Permissions, Terminal Mode, Markdown,
+Token Saver, Web Access). Everything else is under **Settings > Advanced**: Guardrails & Workspace, Chat History
+Limits and the Raw JSON Chat Debugger. The defaults work out of the box.
+
+**Advanced > Guardrails & Workspace**
 - *Workspace Directory*: the folder the agent works in (default `Documents/SandBox`). Its parent folders
   and everything outside it, except the Theos directory, are off limits.
 - *Request gap (sec)*: pause between model calls (default 5 s, helps with free-tier limits).
@@ -53,9 +63,12 @@ With *Ask before downloading* on (default), `downloadFile` and `gitClone` ask on
 - *Max agent steps*: model requests per task before it stops (default 40).
 - *Allow insecure TLS*: off by default. See `SECURITY.md` before turning it on.
 - *Pre-Execution Commands*: `export NAME=value` lines added to the environment of every command. `$NAME` and `${NAME}` are expanded (so `export PATH=$PATH:/var/mobile/theos/bin` works); one variable per line; nothing else is executed. The default search path already includes `<theos>/bin`, so a PATH line is rarely needed; `export THEOS=/var/mobile/theos` is the one Theos needs.
-- *Allowed Binaries*: whitelist. *Hard Block / Secret Paths*: extra paths to forbid, on top of the built-in ones.
+- *Allowed Binaries*: whitelist. The default list covers building (make, clang, clang++, ld, ar, lipo, ldid...), packaging
+  (dpkg-deb, tar, zip...), text and file tools (grep, sed, awk, cut, tr, jq, diff, patch, sort, find...), inspection (nm, otool,
+  strings, plutil, file, hexdump, checksums) and chmod. It leaves out env, xargs, nohup, sh/bash, curl/wget/git/ssh and
+  cycript on purpose: they start other programs or use the network and would get around this list. *Hard Block / Secret Paths*: extra paths to forbid, on top of the built-in ones.
 
-**Chat History Limits**
+**Advanced > Chat History Limits**
 - *Messages saved*: 0 = keep everything. *Messages loaded*: how many are shown (default 30; lower = smoother).
 - *Context budget*: see Token Saver. Default 24,000 (estimated tokens).
 
@@ -97,6 +110,6 @@ Notes
 - Switch Web Access off, or remove a device (swipe) or use **Disconnect all devices**, to cut access at once.
 - The page works on phones, tablets and TVs: small screens get a slide-in chat list, large screens a permanent one.
   Enter sends (on phones Enter adds a line, use Send). Light/dark toggle is in the top bar.
-- Keep "Keep running in background" (Agent Guardrails & Workspace) on, or the page stops answering when the app is
+- Keep "Keep running in background" (Advanced > Guardrails & Workspace) on, or the page stops answering when the app is
   not on screen. If the port is taken, pick another one under Address & Devices.
 - The connection is plain HTTP: use it on a network you trust. See `Docs/SECURITY.md`.

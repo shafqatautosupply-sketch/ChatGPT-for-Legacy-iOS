@@ -86,7 +86,7 @@ static const NSInteger AGTagDisconnectAllAlert = 2;
 	cell.accessoryView = nil;
 	cell.selectionStyle = UITableViewCellSelectionStyleNone;
 	cell.textLabel.textColor = [UIColor blackColor];
-	cell.textLabel.textAlignment = UITextAlignmentLeft;
+	cell.textLabel.textAlignment = NSTextAlignmentLeft;
 	cell.textLabel.font = [UIFont boldSystemFontOfSize:17.0f];
 	cell.detailTextLabel.text = nil;
 	return cell;
@@ -144,7 +144,7 @@ static const NSInteger AGTagDisconnectAllAlert = 2;
 	UITableViewCell *cell = [self plainCell:tableView style:UITableViewCellStyleDefault identifier:@"WebDisconnectAll"];
 	cell.textLabel.text = @"Disconnect all devices";
 	cell.textLabel.textColor = [UIColor redColor];
-	cell.textLabel.textAlignment = UITextAlignmentCenter;
+	cell.textLabel.textAlignment = NSTextAlignmentCenter;
 	cell.selectionStyle = UITableViewCellSelectionStyleBlue;
 	return cell;
 }

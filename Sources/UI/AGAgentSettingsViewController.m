@@ -180,7 +180,7 @@
 @synthesize timeoutField = _timeoutField;
 @synthesize stepsField = _stepsField;
 
-enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackground, AGSectionTLS, AGSectionLists, AGSectionCount };
+enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTLS, AGSectionLists, AGSectionCount };
 
 - (id)init {
 	self = [super initWithStyle:UITableViewStyleGrouped];
@@ -226,7 +226,6 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
 	if (section == AGSectionLimits) return 3;
-	if (section == AGSectionConfirm) return 2;
 	if (section == AGSectionBackground) return 3;
 	if (section == AGSectionLists) return 4;
 	return 1;
@@ -236,7 +235,6 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 	switch (section) {
 		case AGSectionWorkspace: return @"Workspace folder";
 		case AGSectionLimits: return @"Limits";
-		case AGSectionConfirm: return @"Ask me before";
 		case AGSectionBackground: return @"Background";
 		case AGSectionTLS: return @"Network security";
 		default: return @"Command lists";
@@ -250,12 +248,9 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 			if (indexPath.row == 0) return @"Minimum seconds between two requests to the model.";
 			if (indexPath.row == 1) return @"Seconds before a running command is killed.";
 			return @"Maximum model requests per task. A guard against runaway loops.";
-		case AGSectionConfirm:
-			if (indexPath.row == 0) return @"Asks before the agent runs make or python. A Makefile or script can run any code as this app; the prompt shows its first lines.\n\nWith no answer in 10 minutes the action is not done.";
-			return @"Asks before the agent moves a file or folder to the trash.\n\nWith no answer in 10 minutes the action is not done.";
 		case AGSectionBackground:
 			if (indexPath.row == 0) return @"Keeps a running task going after you leave the app and notifies you when it finishes.";
-			if (indexPath.row == 1) return @"When the app is not visible, questions appear as a system dialog over whatever you are doing. If that is not possible you get a notification instead.\n\nUse \"Test the approval dialog\" to try it.";
+			if (indexPath.row == 1) return @"When the app is not visible, questions appear as a system dialog over whatever you are doing. If that is not possible you get a notification instead.\n\nUse \"Test the approval dialog\" to try it.\n\nWhich actions ask first is set under Tools & Permissions.";
 			return nil;
 		case AGSectionTLS:
 			return @"Certificates are verified against the bundled CA list. Turn this on only if a verified connection fails and you accept that anyone on the network could read your API key.";
@@ -298,7 +293,7 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 	AGInfoCell *cell = [self infoCellWithID:identifier style:UITableViewCellStyleDefault indexPath:indexPath tableView:tableView];
 	if (field.superview != cell.contentView) {
 		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-		field.textAlignment = UITextAlignmentRight;
+		field.textAlignment = NSTextAlignmentRight;
 		field.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
 		[cell.contentView addSubview:field];
 	}
@@ -317,10 +312,6 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 			if (indexPath.row == 0) return [self numberCellWithID:@"IntervalCell" title:@"Request gap (sec)" field:self.intervalField indexPath:indexPath tableView:tableView];
 			if (indexPath.row == 1) return [self numberCellWithID:@"TimeoutCell" title:@"Command timeout (sec)" field:self.timeoutField indexPath:indexPath tableView:tableView];
 			return [self numberCellWithID:@"StepsCell" title:@"Max steps per task" field:self.stepsField indexPath:indexPath tableView:tableView];
-		case AGSectionConfirm:
-			return (indexPath.row == 0)
-				? [self switchCellWithID:@"ConfirmCodeCell" title:@"make / python" on:[AGApproval confirmCodeEnabled] action:@selector(confirmCodeChanged:) indexPath:indexPath tableView:tableView]
-				: [self switchCellWithID:@"ConfirmDeleteCell" title:@"Deleting files" on:[AGApproval confirmDeleteEnabled] action:@selector(confirmDeleteChanged:) indexPath:indexPath tableView:tableView];
 		case AGSectionBackground:
 			if (indexPath.row == 0) return [self switchCellWithID:@"BackgroundCell" title:@"Keep running in background" on:[AGBackgroundKeeper enabled] action:@selector(backgroundChanged:) indexPath:indexPath tableView:tableView];
 			if (indexPath.row == 1) return [self switchCellWithID:@"GlobalPromptCell" title:@"Ask over other apps" on:[AGApprovalPresenter globalDialogsEnabled] action:@selector(globalPromptChanged:) indexPath:indexPath tableView:tableView];
@@ -367,8 +358,6 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionConfirm, AGSectionBackg
 	[[NSUserDefaults standardUserDefaults] synchronize];
 }
 
-- (void)confirmCodeChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_confirm_code"]; }
-- (void)confirmDeleteChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_confirm_delete"]; }
 - (void)backgroundChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_background_enabled"]; }
 - (void)globalPromptChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_global_prompts"]; }
 

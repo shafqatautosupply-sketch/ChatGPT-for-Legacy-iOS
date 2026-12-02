@@ -1,10 +1,10 @@
 #import <UIKit/UIKit.h>
 
-/// Settings > Tools: one switch per model-facing tool (see AGToolSettings). A tool that is
-/// switched off is not shown to the model and cannot be called.
-@interface AGToolsViewController : UITableViewController
+/// Settings > Agent > Tools & Permissions: every tool switch, every "ask me before" switch and the
+/// master "Disable all prompts" switch, on one screen.
+@interface AGToolsViewController : UITableViewController <UIAlertViewDelegate>
 
-/// "5 of 8 on", for the row in Settings.
+/// "8 of 8 on" for the Settings row, or "Prompts off" while the master switch is on.
 + (NSString *)summaryText;
 
 @end

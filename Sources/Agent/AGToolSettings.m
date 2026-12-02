@@ -1,4 +1,5 @@
 #import "AGToolSettings.h"
+#import "AGApproval.h"
 
 NSString * const AGToolRunShellCommand = @"runShellCommand";
 NSString * const AGToolReadFile        = @"readFile";
@@ -28,9 +29,9 @@ static NSDictionary *AGToolInfo(NSString *name, NSString *title, NSString *summa
 			AGToolInfo(AGToolWriteFile,       @"Write Files",  @"Lets the model create or overwrite files in the workspace.", @"Workspace", YES),
 			AGToolInfo(AGToolEditFile,        @"Edit Files",   @"Lets the model change part of an existing file.", @"Workspace", YES),
 			AGToolInfo(AGToolDeleteFile,      @"Delete Files", @"Lets the model move files to the workspace trash (you are asked first unless you switched that off).", @"Workspace", YES),
-			AGToolInfo(AGToolWebSearch,       @"Web Search",   @"Lets the model search the web. Your search words are sent to DuckDuckGo.", @"Internet", NO),
-			AGToolInfo(AGToolDownloadFile,    @"Download Files", @"Lets the model download a file from a web address into the workspace.", @"Internet", NO),
-			AGToolInfo(AGToolGitClone,        @"Clone Repositories", @"Lets the model fetch a GitHub repository into the workspace (a snapshot of the files, without git history).", @"Internet", NO),
+			AGToolInfo(AGToolWebSearch,       @"Web Search",   @"Lets the model search the web. Your search words are sent to DuckDuckGo.", @"Internet", YES),
+			AGToolInfo(AGToolDownloadFile,    @"Download Files", @"Lets the model download a file from a web address into the workspace.", @"Internet", YES),
+			AGToolInfo(AGToolGitClone,        @"Clone Repositories", @"Lets the model fetch a GitHub repository into the workspace (a snapshot of the files, without git history).", @"Internet", YES),
 			nil];
 	}
 	return tools;
@@ -70,6 +71,10 @@ static NSDictionary *AGToolInfo(NSString *name, NSString *title, NSString *summa
 }
 
 + (BOOL)confirmNetworkEnabled {
+	return ![AGApproval allPromptsDisabled] && [self storedConfirmNetwork];
+}
+
++ (BOOL)storedConfirmNetwork {
 	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 	return ([defaults objectForKey:AGConfirmNetworkKey] == nil) ? YES : [defaults boolForKey:AGConfirmNetworkKey];
 }

@@ -53,6 +53,18 @@ int main(){ @autoreleasepool {
   EXPECT_BLOCK(@"/usr/bin/make");
   EXPECT_BLOCK(@"date -s 2000-01-01");
   EXPECT_BLOCK(@"clang -fplugin=x.dylib a.m");
+  printf("=== default allowed list (new-user defaults) ===\n");
+  { NSArray *def=[AGGuardrails defaultAllowedBinaries]; BOOL ok=YES;
+    for(NSString *b in [NSArray arrayWithObjects:@"make",@"clang++",@"cut",@"tr",@"jq",@"chmod",@"nm",@"otool",@"plutil",@"sha256sum",nil]) if(![def containsObject:b]) ok=NO;
+    printf("%s defaults include the common build and inspection tools\n", ok?"PASS":"FAIL"); if(!ok)fails++; }
+  { NSArray *def=[AGGuardrails defaultAllowedBinaries]; BOOL ok=YES;
+    for(NSString *b in [NSArray arrayWithObjects:@"env",@"xargs",@"nohup",@"time",@"nice",@"sh",@"bash",@"zsh",@"curl",@"wget",@"git",@"ssh",@"scp",@"cycript",@"dpkg",@"apt",@"perl",@"ruby",@"node",nil]) if([def containsObject:b]) ok=NO;
+    printf("%s defaults leave out launchers, network clients and code runners\n", ok?"PASS":"FAIL"); if(!ok)fails++; }
+  EXPECT_OK(@"chmod 644 a.m && ls", @"a.m");
+  EXPECT_BLOCK(@"chmod +x /tmp/agws/theos/bin/tool");
+  EXPECT_BLOCK(@"chmod 777 /etc/hosts");
+  { NSString *r=nil; BOOL ok=![AGGuardrails validateArgv:[NSArray arrayWithObjects:@"clang++",@"-Xclang",@"-load",nil] cwd:@"/tmp/agws/ws" reason:&r];
+    printf("%s clang++ gets the same plugin/wrapper checks as clang\n", ok?"PASS":"FAIL"); if(!ok)fails++; }
   printf("=== path jail ===\n");
   EXPECT_BLOCK(@"cat /etc/passwd");
   EXPECT_BLOCK(@"cat ../ws-evil/x");

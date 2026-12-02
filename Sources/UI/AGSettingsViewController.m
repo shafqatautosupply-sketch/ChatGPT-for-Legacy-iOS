@@ -2,10 +2,8 @@
 #import "AGProviderProfilesViewController.h"
 #import "AGSystemPromptViewController.h"
 #import "AGAboutViewController.h"
-#import "AGAgentSettingsViewController.h"
 #import "AGToolsViewController.h"
-#import "AGRawJSONViewController.h"
-#import "AGChatLimitsViewController.h"
+#import "AGAdvancedSettingsViewController.h"
 #import "AGConversationStore.h"
 #import "AGProviderConfig.h"
 #import "AGChatClient.h"
@@ -16,11 +14,11 @@
 // Every row on this screen, so sections can be rearranged by editing one table.
 typedef enum {
 	AGRowModelConfigs, AGRowSystemPrompt, AGRowThinking,
-	AGRowAgentMode, AGRowTools, AGRowAgentGuardrails,
-	AGRowTerminalMode, AGRowMarkdown, AGRowChatLimits,
+	AGRowAgentMode, AGRowTools,
+	AGRowTerminalMode, AGRowMarkdown,
 	AGRowTokenSaver, AGRowUsage,
 	AGRowWebSwitch, AGRowWebDevices,
-	AGRowRawJSON, AGRowAbout
+	AGRowAdvanced, AGRowAbout
 } AGSettingsRow;
 
 static NSArray *AGSettingsLayout(void) {
@@ -30,11 +28,11 @@ static NSArray *AGSettingsLayout(void) {
 		#define ROW(r) [NSNumber numberWithInt:r]
 		layout = [[NSArray alloc] initWithObjects:
 			SEC(@"Model",          ROW(AGRowModelConfigs), ROW(AGRowSystemPrompt), ROW(AGRowThinking)),
-			SEC(@"Agent",          ROW(AGRowAgentMode), ROW(AGRowTools), ROW(AGRowAgentGuardrails)),
-			SEC(@"Chat",           ROW(AGRowTerminalMode), ROW(AGRowMarkdown), ROW(AGRowChatLimits)),
+			SEC(@"Agent",          ROW(AGRowAgentMode), ROW(AGRowTools)),
+			SEC(@"Chat",           ROW(AGRowTerminalMode), ROW(AGRowMarkdown)),
 			SEC(@"Token usage",    ROW(AGRowTokenSaver), ROW(AGRowUsage)),
 			SEC(@"Other devices",  ROW(AGRowWebSwitch), ROW(AGRowWebDevices)),
-			SEC(@"Advanced",       ROW(AGRowRawJSON), ROW(AGRowAbout)),
+			SEC(@"More",           ROW(AGRowAdvanced), ROW(AGRowAbout)),
 			nil];
 		#undef SEC
 		#undef ROW
@@ -54,7 +52,9 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowAgentMode:
 			return @"Turns on the local workspace tools and shell command execution.";
 		case AGRowTools:
-			return @"Choose which tools the model can see and use. A tool that is off is hidden from the model completely.";
+			return @"Choose which tools the model can use and when it has to ask you first. A tool that is off is hidden from the model completely.";
+		case AGRowAdvanced:
+			return @"Workspace folder, command limits and allowed commands, chat history limits and the raw JSON debugger. The defaults work for most people.";
 		case AGRowTerminalMode:
 			return @"Switches the chat screen to a terminal console view.";
 		case AGRowMarkdown:
@@ -153,15 +153,11 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowAgentMode:
 			return [self switchCellForRow:row title:@"Agent Mode" on:[AGChatClient isAgentModeEnabled] action:@selector(agentSwitchChanged:) tableView:tableView];
 		case AGRowTools:
-			return [self linkCellForRow:row title:@"Tools" value:[AGToolsViewController summaryText] tableView:tableView];
-		case AGRowAgentGuardrails:
-			return [self linkCellForRow:row title:@"Guardrails & Workspace" value:nil tableView:tableView];
+			return [self linkCellForRow:row title:@"Tools & Permissions" value:[AGToolsViewController summaryText] tableView:tableView];
 		case AGRowTerminalMode:
 			return [self switchCellForRow:row title:@"Terminal Mode" on:[AGChatClient isTerminalModeEnabled] action:@selector(terminalSwitchChanged:) tableView:tableView];
 		case AGRowMarkdown:
 			return [self switchCellForRow:row title:@"Markdown Logic" on:[AGChatClient isMarkdownEnabled] action:@selector(markdownSwitchChanged:) tableView:tableView];
-		case AGRowChatLimits:
-			return [self linkCellForRow:row title:@"Chat History Limits" value:nil tableView:tableView];
 		case AGRowTokenSaver:
 			return [self switchCellForRow:row title:@"Token Saver" on:[AGConversationStore isTokenSaverEnabled] action:@selector(compressionSwitchChanged:) tableView:tableView];
 		case AGRowUsage: {
@@ -182,8 +178,8 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 			NSString *value = [AGWebAccess isRunning] ? [NSString stringWithFormat:@"Port %lu", (unsigned long)[AGWebAccess port]] : ([AGWebAccess lastError] != nil ? @"Error" : @"Off");
 			return [self linkCellForRow:row title:@"Address & Devices" value:value tableView:tableView];
 		}
-		case AGRowRawJSON:
-			return [self linkCellForRow:row title:@"Raw JSON Chat Debugger" value:nil tableView:tableView];
+		case AGRowAdvanced:
+			return [self linkCellForRow:row title:@"Advanced" value:nil tableView:tableView];
 		case AGRowAbout:
 		default:
 			return [self linkCellForRow:row title:@"About" value:nil tableView:tableView];
@@ -242,10 +238,8 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowSystemPrompt:    controller = [[[AGSystemPromptViewController alloc] init] autorelease]; break;
 		case AGRowThinking:        [self showThinkingMenu]; return;
 		case AGRowTools:           controller = [[[AGToolsViewController alloc] init] autorelease]; break;
-		case AGRowAgentGuardrails: controller = [[[AGAgentSettingsViewController alloc] init] autorelease]; break;
-		case AGRowChatLimits:      controller = [[[AGChatLimitsViewController alloc] init] autorelease]; break;
 		case AGRowWebDevices:      controller = [[[AGWebAccessViewController alloc] init] autorelease]; break;
-		case AGRowRawJSON:         controller = [[[AGRawJSONViewController alloc] init] autorelease]; break;
+		case AGRowAdvanced:        controller = [[[AGAdvancedSettingsViewController alloc] init] autorelease]; break;
 		case AGRowAbout:           controller = [[[AGAboutViewController alloc] init] autorelease]; break;
 		default: return;   // switches and the read-only usage row
 	}

@@ -52,7 +52,7 @@
 		// The title is on the left with its (i); the number sits on the right.
 		UITextField *textField = [[[UITextField alloc] initWithFrame:CGRectMake(0, 0, 90, 30)] autorelease];
 		textField.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-		textField.textAlignment = UITextAlignmentRight;
+		textField.textAlignment = NSTextAlignmentRight;
 		textField.keyboardType = UIKeyboardTypeNumberPad;
 		textField.delegate = self;
 		textField.borderStyle = UITextBorderStyleNone;

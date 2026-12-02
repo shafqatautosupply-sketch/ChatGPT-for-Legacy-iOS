@@ -43,8 +43,25 @@ static NSString *g_pendingTitle = nil;   // guarded by @synchronized([AGApproval
 	return (value != nil && [value respondsToSelector:@selector(boolValue)]) ? [value boolValue] : fallback;
 }
 
-+ (BOOL)confirmCodeEnabled { return [self boolDefault:@"agent_confirm_code" fallback:YES]; }
-+ (BOOL)confirmDeleteEnabled { return [self boolDefault:@"agent_confirm_delete" fallback:YES]; }
++ (BOOL)allPromptsDisabled { return [self boolDefault:@"agent_disable_all_prompts" fallback:NO]; }
++ (void)setAllPromptsDisabled:(BOOL)disabled {
+	[[NSUserDefaults standardUserDefaults] setBool:disabled forKey:@"agent_disable_all_prompts"];
+	[[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (BOOL)storedConfirmCode { return [self boolDefault:@"agent_confirm_code" fallback:YES]; }
++ (BOOL)storedConfirmDelete { return [self boolDefault:@"agent_confirm_delete" fallback:YES]; }
++ (void)setStoredConfirmCode:(BOOL)on {
+	[[NSUserDefaults standardUserDefaults] setBool:on forKey:@"agent_confirm_code"];
+	[[NSUserDefaults standardUserDefaults] synchronize];
+}
++ (void)setStoredConfirmDelete:(BOOL)on {
+	[[NSUserDefaults standardUserDefaults] setBool:on forKey:@"agent_confirm_delete"];
+	[[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (BOOL)confirmCodeEnabled { return ![self allPromptsDisabled] && [self storedConfirmCode]; }
++ (BOOL)confirmDeleteEnabled { return ![self allPromptsDisabled] && [self storedConfirmDelete]; }
 
 + (NSTimeInterval)timeout {
 	id value = [[NSUserDefaults standardUserDefaults] objectForKey:@"agent_approval_timeout"];

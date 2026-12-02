@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- **Settings regrouped, one Tools & Permissions screen, ready-to-use defaults.** The main Settings list now holds
+  only everyday items; Guardrails & Workspace, Chat History Limits and the Raw JSON Chat Debugger moved under one
+  **Advanced** cell (new `AGAdvancedSettingsViewController`). *Tools* became **Tools & Permissions**: all tool
+  switches plus the three "ask me before" switches (make/python, deleting files, downloading/cloning; the first
+  two used to live in Guardrails, the third at the bottom of Tools). New master switch **Disable all prompts**
+  (`agent_disable_all_prompts`, default off) with a confirmation warning; while it is on the three prompts answer
+  NO and their switches are greyed out, and the saved choices return when it is switched off.
+  New-user defaults: the three internet tools are now ON (downloads and clones still ask first); the default
+  allowed binaries gained ar, ranlib, clang++, nm, otool, size, strings, plutil, sw_vers, pwd, cut, tr, tac, rev, nl,
+  fold, paste, join, comm, cmp, seq, jq, od, hexdump, xxd, file, du, df, which, realpath, readlink, sleep, md5/sha
+  checksums and chmod (path-checked like mv/touch). `clang++` gets the same plugin/wrapper checks as `clang`.
+  Existing users keep whatever they saved. Tests updated and extended (`AgentToolsTests`, `ApprovalTests`,
+  `ShellGuardrailsTests`).
 - **Internet tools and Settings > Tools.** New tools the model can use: `webSearch` (DuckDuckGo, no key; its html and lite pages are used as fallbacks for each other, with browser-like requests, spacing, a 5-minute cache and a pause after blocks),
   `downloadFile` (http/https into the workspace, 100 MB limit, redirects re-checked) and `gitClone` (a snapshot of a
   public GitHub repository: the tar.gz archive is unpacked in-process with the bundled libcurl and zlib; there is no

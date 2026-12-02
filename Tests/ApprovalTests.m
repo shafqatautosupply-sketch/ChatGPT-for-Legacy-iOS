@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "AGApproval.h"
+#import "AGToolSettings.h"
 #import "AGAgentTools.h"
 #import "AGShellRunner.h"
 #import "AGGuardrails.h"
@@ -98,6 +99,17 @@ int main(){ @autoreleasepool {
   R(@"python3 hello.py");
   CHECK("confirmation switched off => runs without a prompt", Exists(@"/tmp/agws/ws/marker"));
   [d removeObjectForKey:@"agent_confirm_code"];
+
+  printf("=== Disable all prompts (master switch) ===\n");
+  CHECK("master switch is off by default and every prompt is on", ![AGApproval allPromptsDisabled] && [AGApproval confirmCodeEnabled] && [AGApproval confirmDeleteEnabled] && [AGToolSettings confirmNetworkEnabled]);
+  [AGApproval setAllPromptsDisabled:YES]; [AGApproval setHandler:nil]; unlink("/tmp/agws/ws/marker");
+  R(@"python3 hello.py");
+  CHECK("master on => python runs without a prompt (and none of the three prompts is reported as on)", Exists(@"/tmp/agws/ws/marker") && ![AGApproval argvNeedsApproval:[NSArray arrayWithObjects:@"python3",@"x.py",nil]] && ![AGApproval confirmCodeEnabled] && ![AGApproval confirmDeleteEnabled] && ![AGToolSettings confirmNetworkEnabled]);
+  CHECK("master on => the individual saved choices are untouched", [AGApproval storedConfirmCode] && [AGApproval storedConfirmDelete] && [AGToolSettings storedConfirmNetwork]);
+  [d setBool:NO forKey:@"agent_confirm_code"];
+  [AGApproval setAllPromptsDisabled:NO];
+  CHECK("master off => the user's own saved choice comes back (code=off, delete/network still on)", ![AGApproval confirmCodeEnabled] && [AGApproval confirmDeleteEnabled] && [AGToolSettings confirmNetworkEnabled]);
+  [d removeObjectForKey:@"agent_confirm_code"]; [d removeObjectForKey:@"agent_disable_all_prompts"];
 
   printf("=== waiting behaviour ===\n");
   g_answer=-1; g_asked=0; [AGApproval setHandler:^(NSString *t, NSString *dt, NSString *l, AGApprovalResponder respond){ g_asked++; [Later answerIn:0.4 with:respond choice:AGApprovalAllowOnce]; }];

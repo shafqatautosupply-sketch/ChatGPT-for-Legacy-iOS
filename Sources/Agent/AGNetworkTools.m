@@ -521,7 +521,7 @@ static NSString *AGSafeFileName(NSString *raw) {
 	for (NSUInteger i = 0; i < [name length]; i++) {
 		unichar c = [name characterAtIndex:i];
 		BOOL ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-		[out appendFormat:@"%C", ok ? c : (unichar)'_'];
+		[out appendFormat:@"%C", (unichar)(ok ? c : '_')];
 	}
 	while ([out hasPrefix:@"."]) [out deleteCharactersInRange:NSMakeRange(0, 1)];
 	if ([out length] > 100) [out setString:[out substringFromIndex:[out length] - 100]];
