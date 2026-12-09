@@ -1,0 +1,116 @@
+--- a/Sources/Agent/AGPathJail.m
++++ b/Sources/Agent/AGPathJail.m
+@@ -17,6 +17,7 @@
+ 	NSMutableArray *pending = [NSMutableArray arrayWithArray:[full componentsSeparatedByString:@"/"]];
+ 	NSString *current = @"/";
+ 	int linkBudget = 40; // same order of magnitude as the kernel's MAXSYMLINKS
++	BOOL sawMissing = NO;
+ 
+ 	while ([pending count] > 0) {
+ 		NSString *component = [pending objectAtIndex:0];
+@@ -25,6 +26,7 @@
+ 		if ([component length] == 0 || [component isEqualToString:@"."]) continue;
+ 
+ 		if ([component isEqualToString:@".."]) {
++			if (sawMissing) return nil;
+ 			// `current` is already canonical, so folding textually is correct.
+ 			if (![current isEqualToString:@"/"]) {
+ 				current = [current stringByDeletingLastPathComponent];
+@@ -40,6 +42,7 @@
+ 		struct stat st;
+ 		if (lstat([candidate fileSystemRepresentation], &st) != 0) {
+ 			// Does not exist (yet): nothing to resolve, keep it verbatim.
++			sawMissing = YES;
+ 			current = candidate;
+ 			continue;
+ 		}
+@@ -50,7 +53,7 @@
+ 			ssize_t length = readlink([candidate fileSystemRepresentation], linkBuffer, PATH_MAX);
+ 			if (length <= 0) return nil;
+ 			linkBuffer[length] = '\0';
+-			NSString *target = [NSString stringWithUTF8String:linkBuffer];
++			NSString *target = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:linkBuffer length:(NSUInteger)length];
+ 			if (target == nil) return nil;
+ 			if ([target hasPrefix:@"/"]) current = @"/";
+ 			// Re-queue the link target in front of what is left to process.
+--- a/Sources/Agent/AGGuardrails.m
++++ b/Sources/Agent/AGGuardrails.m
+@@ -172,6 +172,8 @@
+ 		exact = [NSArray arrayWithObjects:@"-f", @"--file", @"-i", @"--include", @"-l", @"--load", @"-E", @"--exec", nil];
+ 	} else if ([bin isEqualToString:@"sed"]) {
+ 		exact = [NSArray arrayWithObjects:@"-f", @"--file", nil];
++	} else if ([bin isEqualToString:@"patch"]) {
++		exact = [NSArray arrayWithObjects:@"-d", @"--directory", @"-o", @"--output", @"-r", @"--reject-file", nil];
+ 	}
+ 
+ 	for (NSUInteger i = 1; i < [argv count]; i++) {
+@@ -234,7 +236,15 @@
+ 	}
+ 
+ 	// Which commands write to which argument positions (protects Theos internals).
+-	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", nil];
++	BOOL sedInPlace = NO;
++	if ([bin isEqualToString:@"sed"]) {
++		for (NSUInteger j = 1; j < [argv count]; j++) {
++			NSString *a = [argv objectAtIndex:j];
++			if ([a isEqualToString:@"-i"] || [a hasPrefix:@"-i"] || [a isEqualToString:@"--in-place"] || [a hasPrefix:@"--in-place="]) {
++				sedInPlace = YES; break;
++			}
++		}
++	}
++	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", @"patch", nil];
+ 	BOOL writesLast = [bin isEqualToString:@"cp"] || [bin isEqualToString:@"ln"];
+ 
+ 	NSUInteger lastNonOption = NSNotFound;
+@@ -247,7 +257,7 @@
+ 
+ 	for (NSUInteger i = 1; i < [argv count]; i++) {
+ 		NSString *arg = [argv objectAtIndex:i];
+-		BOOL isWriteTarget = [writesAll containsObject:bin] || (writesLast && i == lastNonOption);
++		BOOL isWriteTarget = [writesAll containsObject:bin] || sedInPlace || (writesLast && i == lastNonOption);
+ 
+ 		if ([arg hasPrefix:@"-"] && [arg length] > 1) {
+ 			NSString *value = nil;
+--- a/Sources/Agent/AGShellRunner.m
++++ b/Sources/Agent/AGShellRunner.m
+@@ -137,13 +137,23 @@
+ }
+ 
+ + (NSArray *)expandGlob:(NSString *)pattern cwd:(NSString *)cwd error:(NSString **)error {
++	NSRange meta = [pattern rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"*?["]];
++	NSString *staticPrefix = (meta.location == NSNotFound) ? pattern : [[pattern substringToIndex:meta.location] stringByDeletingLastPathComponent];
++	if ([staticPrefix length] > 0) {
++		NSString *reason = nil;
++		if ([AGGuardrails authorizePath:staticPrefix relativeTo:cwd forWrite:NO reason:&reason] == nil) {
++			if (error) *error = [NSString stringWithFormat:@"[GUARDRAIL TRIGGERED] %@", reason];
++			return nil;
++		}
++	}
++
+ 	BOOL absolute = [pattern hasPrefix:@"/"];
+ 	NSString *prefix = [AGGlobEscape(cwd) stringByAppendingString:@"/"];
+ 	NSString *full = absolute ? pattern : [prefix stringByAppendingString:pattern];
+ 
+ 	glob_t g;
+ 	memset(&g, 0, sizeof(g));
+-	int rc = glob([full fileSystemRepresentation], 0, NULL, &g);
++	g.gl_matchc = AGMaxGlobMatches;
++	int rc = glob([full fileSystemRepresentation], GLOB_LIMIT, NULL, &g);
+ 	NSMutableArray *results = [NSMutableArray array];
+ 	if (rc == 0) {
+ 		if (g.gl_pathc > AGMaxGlobMatches) {
+--- a/Sources/Agent/AGSandbox.m
++++ b/Sources/Agent/AGSandbox.m
+@@ -66,6 +66,12 @@
+ 	// Later rules win, so the allows come after the deny.
+ 	[profile appendFormat:@"(deny file-read* (subpath %@))(allow file-read* (subpath %@))", homeQ, workQ];
+ 
++	for (NSString *secret in [AGGuardrails secretPaths]) {
++		NSString *canonical = [AGPathJail canonicalPath:secret relativeTo:@"/"];
++		NSString *quoted = AGQuote(canonical);
++		if (quoted != nil) [profile appendFormat:@"(deny file-read* (subpath %@))", quoted];
++	}
++
+ 	NSMutableArray *readDirs = [NSMutableArray arrayWithObject:[AGGuardrails theosDirectory]];
+ 	id extra = [[NSUserDefaults standardUserDefaults] objectForKey:@"agent_sandbox_read_dirs"];
+ 	if ([extra isKindOfClass:[NSArray class]]) {
