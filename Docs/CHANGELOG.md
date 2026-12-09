@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Web search runs through Python 3 when it is installed** (`Resources/ddg_search.py`, same requests as `ddg_probe.py`). DuckDuckGo answered the bundled libcurl/OpenSSL 1.0.2 with its bot challenge (HTTP 202) after a few searches while a Python 3 build on the same phone kept working. Falls back to libcurl if `python3` is not found (defaults: `ag_search_via_python` = NO turns it off, `ag_search_python` = path to a specific python3). Failed searches now report the HTTP status and the start of the page text, and a block clears the saved search cookies.
 - **Settings regrouped, one Tools & Permissions screen, ready-to-use defaults.** The main Settings list now holds
   only everyday items; Guardrails & Workspace, Chat History Limits and the Raw JSON Chat Debugger moved under one
   **Advanced** cell (new `AGAdvancedSettingsViewController`). *Tools* became **Tools & Permissions**: all tool

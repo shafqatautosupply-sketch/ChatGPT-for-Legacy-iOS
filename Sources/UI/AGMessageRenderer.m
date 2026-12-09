@@ -4,6 +4,12 @@
 
 static const NSUInteger AGDisplayToolHead = 700;
 static const NSUInteger AGDisplayToolTail = 1500;
+// On-screen limits for user and assistant messages. A pasted log of hundreds of thousands of characters
+// made the text view spin at full CPU and eventually crash; the full text is still saved and sent to the model.
+static const NSUInteger AGDisplayBodyMax = 12000;
+static const NSUInteger AGDisplayBodyHead = 6000;
+static const NSUInteger AGDisplayBodyTail = 4000;
+static const NSUInteger AGDisplayMaxRun = 200;   // longest stretch without a space or newline
 
 #pragma mark - Cached regular expressions (compiling them per message was a hot spot)
 
@@ -63,6 +69,47 @@ static NSString *AGClipForDisplay(NSString *text) {
 	NSString *tail = [text substringFromIndex:[text length] - AGDisplayToolTail];
 	return [NSString stringWithFormat:@"%@\n... %lu characters not shown here (the full output was given to the model) ...\n%@",
 		head, (unsigned long)([text length] - limit), tail];
+}
+
+/// A run of AGDisplayMaxRun characters without a space or newline gets a line break. Normally the text view
+/// wraps long words itself, but a huge unbroken line (minified JSON, base64, a log line) could make it lay out
+/// wider than the screen, which showed up as a horizontal scroll bar. Display only: the stored text is unchanged.
+static NSString *AGWrapLongRuns(NSString *text) {
+	NSUInteger n = [text length];
+	if (n < AGDisplayMaxRun) return text;
+	UniChar *buf = (UniChar *)malloc(n * sizeof(UniChar));
+	if (buf == NULL) return text;
+	[text getCharacters:buf range:NSMakeRange(0, n)];
+	NSMutableString *out = nil;
+	NSUInteger run = 0, last = 0;
+	for (NSUInteger i = 0; i < n; i++) {
+		UniChar c = buf[i];
+		if (c == ' ' || c == '\n' || c == '\t' || c == '\r') { run = 0; continue; }
+		if (++run < AGDisplayMaxRun) continue;
+		if (c >= 0xD800 && c <= 0xDBFF) continue;   // never split a surrogate pair: cut after its second half
+		if (out == nil) out = [NSMutableString stringWithCapacity:n + n / 100];
+		[out appendString:[text substringWithRange:NSMakeRange(last, i + 1 - last)]];
+		[out appendString:@"\n"];
+		last = i + 1; run = 0;
+	}
+	free(buf);
+	if (out == nil) return text;
+	[out appendString:[text substringFromIndex:last]];
+	return out;
+}
+
+/// What the chat screen shows of a user or assistant message: the start and the end of a very long one.
+static NSString *AGBodyForScreen(NSString *text) {
+	if ([text length] > AGDisplayBodyMax) {
+		NSUInteger headEnd = [text rangeOfComposedCharacterSequenceAtIndex:AGDisplayBodyHead].location;
+		NSUInteger tailStart = [text rangeOfComposedCharacterSequenceAtIndex:[text length] - AGDisplayBodyTail].location;
+		NSString *head = AGWrapLongRuns([text substringToIndex:headEnd]);
+		NSString *tail = AGWrapLongRuns([text substringFromIndex:tailStart]);
+		text = [NSString stringWithFormat:@"%@\n... %lu characters not shown on this screen (the full text is saved and was sent to the model) ...\n%@",
+			head, (unsigned long)(tailStart - headEnd), tail];
+		return text;
+	}
+	return AGWrapLongRuns(text);
 }
 
 static NSString *AGToolCallSummary(AGMessage *message) {
@@ -206,7 +253,7 @@ static void AGAppendMarkdown(NSMutableAttributedString *out, NSString *text, con
 	BOOL isTool = [role isEqualToString:@"tool"];
 	BOOL isNotice = message.localOnly;
 	BOOL isCall = [message.toolCalls count] > 0 && !isTool;
-	NSString *body = [self displayTextForMessage:message];
+	NSString *body = AGBodyForScreen([self displayTextForMessage:message]);   // the web page keeps using the full text
 
 	NSMutableAttributedString *out = [[[NSMutableAttributedString alloc] init] autorelease];
 

@@ -7,6 +7,7 @@
 #import "AGHTTPClient.h"
 #import "AGContextBuilder.h"
 #import "AGConversationStore.h"
+#import "AGUsageTracker.h"
 #import <UIKit/UIKit.h>
 
 NSString * const AGAPIResponseNotification = @"AGAPIResponseNotification";
@@ -164,11 +165,13 @@ static volatile NSUInteger g_currentRun = 0;
 
 		NSHTTPURLResponse *response = nil;
 		NSError *error = nil;
+		[AGUsageTracker noteRequestSent];
 		data = [AGHTTPClient sendSynchronousRequest:request returningResponse:(NSURLResponse **)&response error:&error
 			isCancelled:^BOOL{ return run != g_currentRun; }];
 		if (run != g_currentRun) return nil;
 
 		NSInteger status = [response statusCode];
+		[AGUsageTracker noteAttemptFinishedWithStatus:(data == nil ? 0 : status)];
 		BOOL retry = NO;
 		NSTimeInterval delay = 2.0 * (1 << attempt);
 		if (data == nil) {
@@ -200,6 +203,7 @@ static volatile NSUInteger g_currentRun = 0;
 		[usage objectForKey:@"thoughtsTokenCount"] ?: [NSNumber numberWithInt:0], @"thoughts",
 		nil];
 	[[NSUserDefaults standardUserDefaults] setObject:summary forKey:AGLastUsageKey];
+	[AGUsageTracker noteUsage:summary];
 }
 
 /// Builds the assistant message from the first candidate. Returns nil (and a
@@ -260,6 +264,7 @@ static volatile NSUInteger g_currentRun = 0;
 		[usage objectForKey:@"completion_tokens"] ?: [NSNumber numberWithInt:0], @"output",
 		([reasoning isKindOfClass:[NSNumber class]] ? reasoning : [NSNumber numberWithInt:0]), @"thoughts", nil];
 	[[NSUserDefaults standardUserDefaults] setObject:summary forKey:AGLastUsageKey];
+	[AGUsageTracker noteUsage:summary];
 }
 
 /// Assistant message from a Chat Completions response (choices[0].message). Tool calls are stored

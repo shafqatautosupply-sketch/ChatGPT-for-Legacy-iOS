@@ -15,6 +15,7 @@ typedef struct {
 	size_t size;
 	BOOL overflow;
 	char retryAfter[32];
+	char location[512];
 	BOOL (^cancelled)(void);
 } AGTransfer;
 
@@ -40,6 +41,13 @@ static size_t AGHeaderCallback(char *buffer, size_t size, size_t nitems, void *u
 		while (i < real && (buffer[i] == ' ' || buffer[i] == '\t')) i++;
 		while (i < real && n < sizeof(t->retryAfter) - 1 && buffer[i] != '\r' && buffer[i] != '\n') t->retryAfter[n++] = buffer[i++];
 		t->retryAfter[n] = '\0';
+	}
+	static const char locName[] = "location:";
+	if (real > sizeof(locName) - 1 && strncasecmp(buffer, locName, sizeof(locName) - 1) == 0) {
+		size_t i = sizeof(locName) - 1, n = 0;
+		while (i < real && (buffer[i] == ' ' || buffer[i] == '\t')) i++;
+		while (i < real && n < sizeof(t->location) - 1 && buffer[i] != '\r' && buffer[i] != '\n') t->location[n++] = buffer[i++];
+		t->location[n] = '\0';
 	}
 	return real;
 }
@@ -212,6 +220,7 @@ static int AGDownloadProgress(void *userdata, double dltotal, double dlnow, doub
 		if (responsep != NULL) {
 			NSMutableDictionary *fields = [NSMutableDictionary dictionary];
 			if (transfer.retryAfter[0] != '\0') [fields setObject:[NSString stringWithUTF8String:transfer.retryAfter] forKey:@"Retry-After"];
+			if (transfer.location[0] != '\0') [fields setObject:[NSString stringWithUTF8String:transfer.location] forKey:@"Location"];
 			*responsep = [[[NSHTTPURLResponse alloc] initWithURL:[request URL] statusCode:(NSInteger)statusCode HTTPVersion:@"HTTP/1.1" headerFields:fields] autorelease];
 		}
 	} else if (errorp != NULL) {

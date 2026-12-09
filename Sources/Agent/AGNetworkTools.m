@@ -14,6 +14,12 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <math.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/wait.h>
+#include <sys/select.h>
+#include <sys/time.h>
 
 static const NSUInteger AGMaxRedirects = 5;
 static const unsigned long long AGDefaultDownloadMB = 100;
@@ -357,6 +363,108 @@ static BOOL AGSearchWait(NSTimeInterval seconds, BOOL (^cancelled)(void)) {
 	}
 }
 
+static NSString *sSearchLastDetail = nil;   // what the last search page answered, for error messages
+
+/// Forget the cookies and the "form opened" marks, so the next search starts like a fresh browser tab (what ddg_probe.py does on every run).
+static void AGSearchResetSession(void) {
+	[[NSFileManager defaultManager] removeItemAtPath:AGSearchCookiePath() error:nil];
+	[[NSFileManager defaultManager] removeItemAtPath:[AGSearchCookiePath() stringByAppendingString:@".py"] error:nil];
+	[sSearchWarmed removeAllObjects];
+}
+
+static void AGSearchRecordDetail(NSString *html, NSInteger status, NSUInteger bytes, NSString *where, BOOL isPost, NSString *urlString) {
+	NSString *plain = [[(html ?: @"") stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+	NSRange tag; while ((tag = [plain rangeOfString:@"<"]).location != NSNotFound) {
+		NSRange close = [plain rangeOfString:@">" options:0 range:NSMakeRange(tag.location, [plain length] - tag.location)];
+		plain = [plain stringByReplacingCharactersInRange:NSMakeRange(tag.location, close.location == NSNotFound ? [plain length] - tag.location : close.location - tag.location + 1) withString:@" "];
+	}
+	plain = [[plain componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsJoinedByString:@" "];
+	if ([plain length] > 160) plain = [plain substringToIndex:160];
+	[sSearchLastDetail release];
+	sSearchLastDetail = [[NSString stringWithFormat:@"HTTP %ld, %lu bytes%@, text: \"%@\"", (long)status, (unsigned long)bytes, [where length] ? [NSString stringWithFormat:@", Location: %@", where] : @"", plain] retain];
+	NSLog(@"[search] %@ %@ -> %@", isPost ? @"POST" : @"GET", urlString, sSearchLastDetail);
+}
+
+/// Where the helper script runs: python3 from the exec search path (or the `ag_search_python` default), unless
+/// `ag_search_via_python` is NO. nil = use libcurl instead. DuckDuckGo answers the old OpenSSL 1.0.2 build in
+/// this app's libcurl with its bot challenge much sooner than it does a Python 3 build on the same phone.
+static NSString *AGSearchPythonPath(void) {
+	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	if ([d objectForKey:@"ag_search_via_python"] != nil && ![d boolForKey:@"ag_search_via_python"]) return nil;
+	NSString *custom = [d stringForKey:@"ag_search_python"];
+	if ([custom length] > 0 && access([custom fileSystemRepresentation], X_OK) == 0) return custom;
+	return [AGGuardrails resolveBinary:@"python3"];
+}
+
+extern char **environ;
+
+/// Same contract as AGSearchRequest, but the page is fetched by Resources/ddg_search.py. nil + *failure when the
+/// script cannot run, so the caller can fall back to libcurl. Runs outside the agent sandbox: it is the app's own
+/// fixed script, the query goes in as one argv entry (no shell), and nothing the model wrote is executed.
+static NSString *AGSearchRequestPython(NSString *python, NSDictionary *endpoint, NSString *query, BOOL (^cancelled)(void), NSInteger *status, NSString **failure) {
+	NSString *script = [[NSBundle mainBundle] pathForResource:@"ddg_search" ofType:@"py"];
+	if (script == nil) { if (failure) *failure = @"ddg_search.py is missing from the app bundle"; return nil; }
+	NSString *cookies = [AGSearchCookiePath() stringByAppendingString:@".py"];
+	char *cPath = strdup([python fileSystemRepresentation]);
+	char *argv[6] = { cPath, strdup([script fileSystemRepresentation]), strdup([[endpoint objectForKey:@"name"] UTF8String]),
+		strdup([query UTF8String]), strdup([cookies fileSystemRepresentation]), NULL };
+	int fds[2];
+	if (pipe(fds) != 0) { if (failure) *failure = @"could not create a pipe"; for (int i = 0; i < 5; i++) free(argv[i]); return nil; }
+	int devNull = open("/dev/null", O_RDWR);
+	int maxFd = getdtablesize(); if (maxFd > 4096) maxFd = 4096;
+	sSearchLastRequest = AGNow();
+	pid_t pid = fork();
+	if (pid == 0) {   // child: async-signal-safe calls only
+		setpgid(0, 0);
+		if (devNull >= 0) { dup2(devNull, 0); dup2(devNull, 2); }
+		dup2(fds[1], 1);
+		for (int fd = 3; fd < maxFd; fd++) close(fd);
+		execve(cPath, argv, environ);
+		_exit(127);
+	}
+	close(fds[1]); if (devNull >= 0) close(devNull);
+	for (int i = 0; i < 5; i++) free(argv[i]);
+	if (pid < 0) { close(fds[0]); if (failure) *failure = @"could not start python3"; return nil; }
+	setpgid(pid, pid);
+
+	NSMutableData *out = [NSMutableData data];
+	NSTimeInterval deadline = AGNow() + 45.0;
+	BOOL stopped = NO;
+	char buf[8192];
+	for (;;) {
+		if ((cancelled != nil && cancelled()) || AGNow() > deadline || [out length] > 4 * 1024 * 1024) { kill(-pid, SIGKILL); stopped = YES; break; }
+		fd_set set; FD_ZERO(&set); FD_SET(fds[0], &set);
+		struct timeval tv = { 0, 200000 };
+		int r = select(fds[0] + 1, &set, NULL, NULL, &tv);
+		if (r < 0 && errno == EINTR) continue;
+		if (r < 0) break;
+		if (r == 0) continue;
+		ssize_t n = read(fds[0], buf, sizeof(buf));
+		if (n <= 0) break;
+		[out appendBytes:buf length:(NSUInteger)n];
+	}
+	close(fds[0]);
+	int wstatus = 0;
+	while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {}
+	sSearchLastRequest = AGNow();
+	if (stopped) { if (failure) *failure = @"python3 was stopped (cancelled or too slow)"; return nil; }
+
+	NSString *text = [[[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] autorelease];
+	if (text == nil) text = [[[NSString alloc] initWithData:out encoding:NSISOLatin1StringEncoding] autorelease];
+	if ([text hasPrefix:@"STATUS "]) {
+		NSRange nl = [text rangeOfString:@"\n"];
+		if (nl.location != NSNotFound) {
+			NSInteger code = [[text substringWithRange:NSMakeRange(7, nl.location - 7)] integerValue];
+			NSString *html = [text substringFromIndex:nl.location + 1];
+			if (status) *status = code;
+			AGSearchRecordDetail(html, code, [out length], nil, YES, [endpoint objectForKey:@"url"]);
+			return html;
+		}
+	}
+	if (failure) *failure = [text hasPrefix:@"ERROR "] ? [[text substringFromIndex:6] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : [NSString stringWithFormat:@"python3 exited with code %d and no page", WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1];
+	return nil;
+}
+
 /// One request to a search page: the search form (query == nil) or a search. Sets *status and returns the page text, or nil with *failure.
 static NSString *AGSearchRequest(NSDictionary *endpoint, NSString *query, BOOL (^cancelled)(void), NSInteger *status, NSString **failure) {
 	NSString *urlString = [endpoint objectForKey:@"url"];
@@ -386,6 +494,7 @@ static NSString *AGSearchRequest(NSDictionary *endpoint, NSString *query, BOOL (
 	if (status) *status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : 0;
 	NSString *html = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
 	if (html == nil) html = [[[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] autorelease];
+	AGSearchRecordDetail(html, status ? *status : 0, [data length], [[(NSHTTPURLResponse *)response allHeaderFields] objectForKey:@"Location"], query != nil, urlString);
 	return html ?: @"";
 }
 
@@ -433,8 +542,13 @@ static NSString *AGFormatSearchResults(NSString *query, NSArray *results, NSInte
 			NSString *name = [endpoint objectForKey:@"name"];
 
 			if (!AGSearchWait(AGSearchMinGap, cancelled)) return @"[cancelled]";
+			NSString *python = (sSearchEndpoints == nil) ? AGSearchPythonPath() : nil;   // tests use fake endpoints: libcurl
+			NSInteger status = 0; NSString *failure = nil;
+			NSString *html = (python != nil) ? AGSearchRequestPython(python, endpoint, query, cancelled, &status, &failure) : nil;
+			if (cancelled != nil && cancelled()) return @"[cancelled]";
+			if (html == nil && python != nil) NSLog(@"[search] python3 route failed (%@), using libcurl", failure);
 			NSNumber *warmedAt = [sSearchWarmed objectForKey:name];
-			if (warmedAt == nil || AGNow() - [warmedAt doubleValue] > AGSearchWarmSeconds) {
+			if (html == nil && (warmedAt == nil || AGNow() - [warmedAt doubleValue] > AGSearchWarmSeconds)) {
 				// Open the search form first, like a browser does, so the search carries cookies.
 				NSInteger formStatus = 0; NSString *formFailure = nil;
 				AGSearchRequest(endpoint, nil, cancelled, &formStatus, &formFailure);
@@ -443,8 +557,7 @@ static NSString *AGFormatSearchResults(NSString *query, NSArray *results, NSInte
 				if (!AGSearchWait(MIN(1.0, AGSearchMinGap), cancelled)) return @"[cancelled]";
 			}
 
-			NSInteger status = 0; NSString *failure = nil;
-			NSString *html = AGSearchRequest(endpoint, query, cancelled, &status, &failure);
+			if (html == nil) html = AGSearchRequest(endpoint, query, cancelled, &status, &failure);
 			if (cancelled != nil && cancelled()) return @"[cancelled]";
 			if (html == nil) { lastProblem = [NSString stringWithFormat:@"the %@ page could not be reached (%@)", name, failure]; continue; }
 
@@ -460,11 +573,12 @@ static NSString *AGFormatSearchResults(NSString *query, NSArray *results, NSInte
 				return AGFormatSearchResults(query, results, limit);
 			}
 			if (blocked) anyBlocked = YES;
-			lastProblem = [NSString stringWithFormat:@"the %@ page answered with %@", name, problem];
+			lastProblem = [NSString stringWithFormat:@"the %@ page answered with %@ [%@]", name, problem, sSearchLastDetail ?: @"no detail"];
 		}
 
 		if (anyBlocked) {
 			sSearchStrikes++;
+			AGSearchResetSession();   // a flagged session (cookies) must not carry into the next try
 			NSTimeInterval pause = MIN(AGSearchBlockCooldown * pow(2.0, (double)(sSearchStrikes - 1)), MAX(900.0, AGSearchBlockCooldown));
 			sSearchBlockedUntil = AGNow() + pause;
 			return [NSString stringWithFormat:@"Error: DuckDuckGo is limiting automated searches (%@). Searching is paused for %ld seconds. Do not retry the search; continue without it, or use downloadFile with an address you already know.", lastProblem, (long)ceil(pause)];

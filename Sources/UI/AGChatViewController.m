@@ -29,6 +29,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 @property (nonatomic, retain) NSMutableArray *segmentLengths;
 @property (nonatomic, retain) NSMutableArray *segmentHeights;
 @property (nonatomic, assign) double totalHeight;
+@property (nonatomic, assign) NSUInteger scrollRequestID;
 @property (nonatomic, assign) NSUInteger rebuildGeneration;
 @property (nonatomic, assign) CGFloat keyboardOverlapHeight;
 @property (nonatomic, assign) BOOL requestInFlight;
@@ -53,6 +54,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 @synthesize segmentLengths = _segmentLengths;
 @synthesize segmentHeights = _segmentHeights;
 @synthesize totalHeight = _totalHeight;
+@synthesize scrollRequestID = _scrollRequestID;
 @synthesize rebuildGeneration = _rebuildGeneration;
 @synthesize keyboardOverlapHeight = _keyboardOverlapHeight;
 @synthesize requestInFlight = _requestInFlight;
@@ -85,6 +87,10 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 	UITextView *chatTextView = [[[UITextView alloc] initWithFrame:CGRectZero] autorelease];
 	chatTextView.editable = NO;
 	chatTextView.alwaysBounceVertical = YES;
+	chatTextView.alwaysBounceHorizontal = NO;
+	chatTextView.showsHorizontalScrollIndicator = NO;
+	chatTextView.directionalLockEnabled = YES;
+	chatTextView.delegate = self;
 	self.chatTextView = chatTextView;
 	[self.view addSubview:self.chatTextView];
 
@@ -178,16 +184,62 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
     return width - AGTextViewHorizontalPadding;
 }
 
-/// Scrolls so the START of the newest message is at the top (reads naturally for
-/// long answers), without ever scrolling past the end of the content.
-- (void)scrollToOffsetY:(double)startY animated:(BOOL)animated {
-    [self.chatTextView setNeedsLayout];
-    [self.chatTextView layoutIfNeeded];
-    CGFloat maxOffset = MAX(0.0f, self.chatTextView.contentSize.height - self.chatTextView.bounds.size.height + self.chatTextView.contentInset.bottom);
-    CGFloat target = (CGFloat)MIN(MAX(0.0, startY + AGTextViewTopPadding - 4.0), (double)maxOffset);
+/// Content-space Y of the first line of the newest message.
+/// The heights we add up per message are estimates (boundingRect) and the text view lays the same text out
+/// a little differently, so the error grew with every message. For normal sizes the text view is asked for
+/// the real position of the header line. Walking a huge document that way is slow (it spun the CPU on very
+/// long outputs), so then the estimate is scaled by how far the text view's real content height is from
+/// our total: no walking, and the error stays proportional instead of piling up.
+- (CGFloat)startYOfLastMessage {
+    UITextView *tv = self.chatTextView;
+    NSUInteger count = [self.segmentLengths count];
+    if (count == 0) return 0.0f;
+    double lastHeight = [[self.segmentHeights lastObject] doubleValue];
+    NSUInteger length = [self.fullChatAttributedString length];
+    NSUInteger lastLength = [[self.segmentLengths lastObject] unsignedIntegerValue];
+
+    if (lastLength > 0 && lastLength <= 3000 && length <= 60000) {
+        NSInteger index = (NSInteger)(length - lastLength);
+        UITextPosition *from = [tv positionFromPosition:tv.beginningOfDocument offset:index];
+        UITextPosition *to = (from != nil) ? [tv positionFromPosition:from offset:1] : nil;
+        UITextRange *range = (from != nil && to != nil) ? [tv textRangeFromPosition:from toPosition:to] : nil;
+        if (range != nil) {
+            CGRect rect = [tv firstRectForRange:range];
+            if (!CGRectIsNull(rect) && !CGRectIsInfinite(rect) && rect.size.height > 0.0f && rect.origin.y == rect.origin.y) return rect.origin.y;
+        }
+    }
+    double ratio = 1.0;
+    double real = tv.contentSize.height - 2.0 * AGTextViewTopPadding;
+    if (self.totalHeight > 0.0 && real > 0.0) ratio = MIN(MAX(real / self.totalHeight, 0.8), 1.4);
+    return (CGFloat)((self.totalHeight - lastHeight) * ratio) + AGTextViewTopPadding;
+}
+
+- (void)applyScrollToLastMessageAnimated:(BOOL)animated {
+    UITextView *tv = self.chatTextView;
+    [tv layoutIfNeeded];
+    CGFloat maxOffset = MAX(0.0f, tv.contentSize.height - tv.bounds.size.height + tv.contentInset.bottom);
+    CGFloat target = MIN(MAX(0.0f, [self startYOfLastMessage] - 4.0f), maxOffset);
+    if (fabs(tv.contentOffset.y - target) < 1.0f) return;
     CGPoint offset = CGPointMake(0.0f, target);
-    if (animated) [UIView animateWithDuration:0.25f animations:^{ self.chatTextView.contentOffset = offset; }];
-    else self.chatTextView.contentOffset = offset;
+    if (animated) [UIView animateWithDuration:0.25f animations:^{ tv.contentOffset = offset; }];
+    else tv.contentOffset = offset;
+}
+
+/// Scrolls so the START of the newest message (its ASSISTANT / TOOL RESULT header) is at the top.
+/// iOS 6 updates a UITextView's contentSize and line layout a moment AFTER attributedText is set, so the
+/// position is checked again shortly afterwards and corrected. A newer request cancels the older checks,
+/// and so does the user touching the chat.
+- (void)scrollToStartOfLastMessageAnimated:(BOOL)animated {
+    NSUInteger request = ++self.scrollRequestID;
+    [self applyScrollToLastMessageAnimated:animated];
+    static const double delays[2] = { 0.15, 0.6 };
+    for (int i = 0; i < 2; i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (request != self.scrollRequestID) return;
+            if (self.chatTextView.isDragging || self.chatTextView.isDecelerating) { self.scrollRequestID++; return; }
+            [self applyScrollToLastMessageAnimated:NO];
+        });
+    }
 }
 
 /// Adds a message to the transcript and to the screen. O(size of this message):
@@ -204,7 +256,6 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
     NSAttributedString *segment = [AGMessageRenderer segmentForMessage:message terminal:terminal markdown:markdown];
     double height = [AGMessageRenderer heightForMessage:message segment:segment width:[self textWidth]];
 
-    double startY = self.totalHeight;
     [self.fullChatAttributedString appendAttributedString:segment];
     [self.segmentLengths addObject:[NSNumber numberWithUnsignedInteger:[segment length]]];
     [self.segmentHeights addObject:[NSNumber numberWithDouble:height]];
@@ -220,11 +271,10 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
         [self.segmentLengths removeObjectAtIndex:0];
         [self.segmentHeights removeObjectAtIndex:0];
         self.totalHeight -= dropHeight;
-        startY -= dropHeight;
     }
 
     self.chatTextView.attributedText = self.fullChatAttributedString;
-    [self scrollToOffsetY:startY animated:YES];
+    [self scrollToStartOfLastMessageAnimated:YES];
 }
 
 /// Rebuilds the screen from `allMessages` (chat loaded, theme/markdown/limit changed).
@@ -253,7 +303,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
             NSMutableAttributedString *log = [[[NSMutableAttributedString alloc] init] autorelease];
             [self.segmentLengths removeAllObjects];
             [self.segmentHeights removeAllObjects];
-            double total = 0, lastHeight = 0;
+            double total = 0;
             CGFloat width = [self textWidth];
             for (AGMessage *message in self.messages) {
                 NSAttributedString *segment = [AGMessageRenderer segmentForMessage:message terminal:terminal markdown:markdown];
@@ -261,14 +311,14 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
                 [log appendAttributedString:segment];
                 [self.segmentLengths addObject:[NSNumber numberWithUnsignedInteger:[segment length]]];
                 [self.segmentHeights addObject:[NSNumber numberWithDouble:height]];
-                total += height; lastHeight = height;
+                total += height;
             }
             self.fullChatAttributedString = log;
             self.totalHeight = total;
             self.chatTextView.text = nil;
             self.chatTextView.attributedText = log;
 
-            if ([self.messages count] > 0) [self scrollToOffsetY:(total - lastHeight) animated:NO];
+            if ([self.messages count] > 0) [self scrollToStartOfLastMessageAnimated:NO];
         });
     });
 }
@@ -355,6 +405,14 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; [self layoutForCurrentBounds]; }
 
+/// The chat only scrolls up and down. If the text view ever lays out wider than the screen, drag sideways
+/// does nothing instead of dragging the page.
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView == self.chatTextView && scrollView.contentOffset.x != 0.0f) {
+        scrollView.contentOffset = CGPointMake(0.0f, scrollView.contentOffset.y);
+    }
+}
+
 - (void)layoutForCurrentBounds {
     CGRect bounds = self.view.bounds;
     CGFloat toolbarHeight = 44.0f;
@@ -366,6 +424,8 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
     UIEdgeInsets contentInsets = UIEdgeInsetsMake(0.0f, 0.0f, toolbarHeight, 0.0f);
     self.chatTextView.contentInset = contentInsets;
     self.chatTextView.scrollIndicatorInsets = UIEdgeInsetsZero;
+    CGSize content = self.chatTextView.contentSize;
+    if (content.width > bounds.size.width + 0.5f) self.chatTextView.contentSize = CGSizeMake(bounds.size.width, content.height);
 }
 
 - (void)scrollToBottomAnimated:(BOOL)animated {

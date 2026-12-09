@@ -10,6 +10,7 @@
 #import "AGWebAccess.h"
 #import "AGWebAccessViewController.h"
 #import "AGInfoCell.h"
+#import "AGUsageViewController.h"
 
 // Every row on this screen, so sections can be rearranged by editing one table.
 typedef enum {
@@ -163,13 +164,15 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowUsage: {
 			AGInfoCell *cell = [self cellWithStyle:UITableViewCellStyleDefault row:row tableView:tableView];
 			cell.accessoryView = nil;
-			cell.accessoryType = UITableViewCellAccessoryNone;
-			cell.selectionStyle = UITableViewCellSelectionStyleNone;
+			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;   // opens the Token Usage panel
+			cell.selectionStyle = UITableViewCellSelectionStyleBlue;
 			NSDictionary *usage = [AGChatClient lastUsage];
 			cell.textLabel.text = (usage == nil)
 				? @"Last request: no data yet"
 				: [NSString stringWithFormat:@"Last request: %@ in (%@ cached), %@ out", [usage objectForKey:@"prompt"], [usage objectForKey:@"cached"], [usage objectForKey:@"output"]];
 			cell.textLabel.font = [UIFont systemFontOfSize:14.0f];
+			cell.textLabel.adjustsFontSizeToFitWidth = YES;
+			cell.textLabel.minimumScaleFactor = 0.7f;
 			return cell;
 		}
 		case AGRowWebSwitch:
@@ -239,9 +242,10 @@ static NSString *AGInfoForRow(AGSettingsRow row) {
 		case AGRowThinking:        [self showThinkingMenu]; return;
 		case AGRowTools:           controller = [[[AGToolsViewController alloc] init] autorelease]; break;
 		case AGRowWebDevices:      controller = [[[AGWebAccessViewController alloc] init] autorelease]; break;
+		case AGRowUsage:           controller = [[[AGUsageViewController alloc] init] autorelease]; break;
 		case AGRowAdvanced:        controller = [[[AGAdvancedSettingsViewController alloc] init] autorelease]; break;
 		case AGRowAbout:           controller = [[[AGAboutViewController alloc] init] autorelease]; break;
-		default: return;   // switches and the read-only usage row
+		default: return;   // switches
 	}
 	[self.navigationController pushViewController:controller animated:YES];
 }
