@@ -8,7 +8,7 @@
 /// told it exists, and (2) refused by the dispatcher as an unknown tool, in case the model
 /// calls it anyway (for example from an old chat). Foundation-only.
 ///
-/// Defaults: all eight tools are ON, so a new user can ask the model to search, download or
+/// Defaults: all tools are ON (fifteen, plus disassemble when Capstone is built in), so a new user can ask the model to search, download or
 /// clone straight away. The three internet tools stay safe because downloadFile / gitClone
 /// ask on the phone before saving anything (`agent_confirm_network`, default YES) and write
 /// only inside the workspace; webSearch only sends the search words out.
@@ -19,7 +19,17 @@ extern NSString * const AGToolEditFile;
 extern NSString * const AGToolDeleteFile;
 extern NSString * const AGToolWebSearch;
 extern NSString * const AGToolDownloadFile;
+extern NSString * const AGToolReadWebPage;
 extern NSString * const AGToolGitClone;
+extern NSString * const AGToolLoadSkill;
+extern NSString * const AGToolTodos;
+extern NSString * const AGToolNotes;
+extern NSString * const AGToolListDirectory;
+extern NSString * const AGToolFindFiles;
+extern NSString * const AGToolSearchText;
+extern NSString * const AGToolJobs;
+extern NSString * const AGToolAskUser;
+extern NSString * const AGToolDisassemble;   // only exists when built with Capstone (AG_HAVE_CAPSTONE)
 
 @interface AGToolSettings : NSObject
 

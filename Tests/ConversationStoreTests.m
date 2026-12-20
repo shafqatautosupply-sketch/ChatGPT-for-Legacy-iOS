@@ -3,6 +3,7 @@
 #import "AGConversationStore.h"
 #import "AGConversation.h"
 #import "AGMessage.h"
+#import "AGNotes.h"
 static int fails=0;
 #define CHECK(name, ...) do{ BOOL ok=(__VA_ARGS__); printf("%s %s\n", ok?"PASS":"FAIL", name); if(!ok)fails++; }while(0)
 int main(){ @autoreleasepool {
@@ -30,6 +31,13 @@ int main(){ @autoreleasepool {
   [[NSFileManager defaultManager] removeItemAtPath:[AGConversationStore pathForConversationIdentifier:@"conv-3"] error:nil];
   CHECK("index rebuilds when files change behind its back", [[AGConversationStore loadConversations] count]==2);
   [AGConversationStore deleteConversationWithIdentifier:@"conv-1"]; CHECK("delete updates index", [[AGConversationStore loadConversations] count]==1);
+  // a chat's notes are deleted together with the chat
+  { [[NSUserDefaults standardUserDefaults] setObject:@"/tmp/agstore-notes" forKey:@"agent_notes_dir"];
+    [AGNotes setActiveConversationID:@"conv-2"]; [AGNotes applyAction:@"add" text:@"remember this"]; [AGNotes setActiveConversationID:nil];
+    BOOL had = ([AGNotes notesForConversation:@"conv-2"] != nil);
+    [AGConversationStore deleteConversationWithIdentifier:@"conv-2"];
+    CHECK("deleting a chat also deletes its notes", had && [AGNotes notesForConversation:@"conv-2"] == nil);
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"agent_notes_dir"]; system("rm -rf /tmp/agstore-notes"); }
   // an only-local-notice conversation is not saved
   [AGConversationStore saveMessages:[NSArray arrayWithObject:note] conversationID:@"conv-9" title:nil]; CHECK("notice-only chat is not persisted", [AGConversationStore conversationWithIdentifier:@"conv-9"]==nil);
   CHECK("token saver defaults to ON, budget 24000", [AGConversationStore isTokenSaverEnabled] && [AGConversationStore contextTokenBudget]==24000);

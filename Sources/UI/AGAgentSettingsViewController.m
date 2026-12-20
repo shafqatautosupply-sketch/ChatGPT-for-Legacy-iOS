@@ -5,6 +5,7 @@
 #import "AGApproval.h"
 #import "AGBackgroundKeeper.h"
 #import "AGApprovalPresenter.h"
+#import "AGJobs.h"
 #import "AGInfoCell.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -180,7 +181,18 @@
 @synthesize timeoutField = _timeoutField;
 @synthesize stepsField = _stepsField;
 
-enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTLS, AGSectionLists, AGSectionCount };
+enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionSandbox, AGSectionTLS, AGSectionLists, AGSectionCount };
+
+/// A BOOL setting whose default is ON when it was never set.
+static BOOL AGSwitchOn(NSString *key) {
+	id value = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+	return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : YES;
+}
+
+/// The sandbox switches, in row order (row 0 is the master switch).
+static NSArray *AGSandboxKeys(void) {
+	return [NSArray arrayWithObjects:@"agent_sandbox", @"agent_sandbox_deny_network", @"agent_sandbox_confine_writes", @"agent_sandbox_hide_home", @"agent_sandbox_deny_mach", @"agent_sandbox_deny_task_ports", nil];
+}
 
 - (id)init {
 	self = [super initWithStyle:UITableViewStyleGrouped];
@@ -225,8 +237,9 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return AGSectionCount; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-	if (section == AGSectionLimits) return 3;
+	if (section == AGSectionLimits) return 4;
 	if (section == AGSectionBackground) return 3;
+	if (section == AGSectionSandbox) return 6;
 	if (section == AGSectionLists) return 4;
 	return 1;
 }
@@ -236,6 +249,7 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 		case AGSectionWorkspace: return @"Workspace folder";
 		case AGSectionLimits: return @"Limits";
 		case AGSectionBackground: return @"Background";
+		case AGSectionSandbox: return @"Command sandbox";
 		case AGSectionTLS: return @"Network security";
 		default: return @"Command lists";
 	}
@@ -246,12 +260,22 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 	switch (indexPath.section) {
 		case AGSectionLimits:
 			if (indexPath.row == 0) return @"Minimum seconds between two requests to the model.";
-			if (indexPath.row == 1) return @"Seconds before a running command is killed.";
-			return @"Maximum model requests per task. A guard against runaway loops.";
+			if (indexPath.row == 1) return @"Seconds the agent waits for a command. A slower command is moved to the background (see the switch below) or, with that switch off, killed.";
+			if (indexPath.row == 2) return @"Maximum model requests per task. A guard against runaway loops.";
+			return @"On: a command that runs longer than the command timeout keeps running as a background job (a Theos build on an old iPhone can take minutes). The agent keeps working, can check it with the jobs tool and is told when it finishes. Off: such a command is killed at the timeout, as before.";
 		case AGSectionBackground:
 			if (indexPath.row == 0) return @"Keeps a running task going after you leave the app and notifies you when it finishes.";
 			if (indexPath.row == 1) return @"When the app is not visible, questions appear as a system dialog over whatever you are doing. If that is not possible you get a notification instead.\n\nUse \"Test the approval dialog\" to try it.\n\nWhich actions ask first is set under Tools & Permissions.";
 			return nil;
+		case AGSectionSandbox:
+			switch (indexPath.row) {
+				case 0: return @"The kernel confines every command the agent runs (Seatbelt). On is the safe setting. Off: commands run with your normal user rights, the other switches here do nothing, only the app's own path and command checks remain, and 'rm' is unavailable. Takes effect on the next command.";
+				case 1: return @"Commands cannot use the network (default). Turn this off if a command needs the internet from inside the command. The agent's own downloadFile, gitClone, web search and readWebPage tools are not affected by this switch.";
+				case 2: return @"Commands can only write inside the workspace folder (and /dev/null). Off: commands can change any file your user can, and 'rm' is unavailable (use deleteFile). The app's path checks stay, but they are then the only protection against a command that writes elsewhere.";
+				case 3: return @"Hides the private data in /var/mobile (mail, messages, photos, other apps' files) from commands, except the workspace and read-only folders such as Theos. Off: commands can read it.";
+				case 4: return @"Commands cannot talk to system services such as launchd or SpringBoard. Turn this off only if a tool needs them.";
+				default: return @"Commands cannot take over the memory and threads of other processes (task_for_pid).";
+			}
 		case AGSectionTLS:
 			return @"Certificates are verified against the bundled CA list. Turn this on only if a verified connection fails and you accept that anyone on the network could read your API key.";
 		case AGSectionLists:
@@ -311,7 +335,8 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 		case AGSectionLimits:
 			if (indexPath.row == 0) return [self numberCellWithID:@"IntervalCell" title:@"Request gap (sec)" field:self.intervalField indexPath:indexPath tableView:tableView];
 			if (indexPath.row == 1) return [self numberCellWithID:@"TimeoutCell" title:@"Command timeout (sec)" field:self.timeoutField indexPath:indexPath tableView:tableView];
-			return [self numberCellWithID:@"StepsCell" title:@"Max steps per task" field:self.stepsField indexPath:indexPath tableView:tableView];
+			if (indexPath.row == 2) return [self numberCellWithID:@"StepsCell" title:@"Max steps per task" field:self.stepsField indexPath:indexPath tableView:tableView];
+			return [self switchCellWithID:@"AutoBackgroundCell" title:@"Slow commands to background" on:[AGJobs autoBackgroundEnabled] action:@selector(autoBackgroundChanged:) indexPath:indexPath tableView:tableView];
 		case AGSectionBackground:
 			if (indexPath.row == 0) return [self switchCellWithID:@"BackgroundCell" title:@"Keep running in background" on:[AGBackgroundKeeper enabled] action:@selector(backgroundChanged:) indexPath:indexPath tableView:tableView];
 			if (indexPath.row == 1) return [self switchCellWithID:@"GlobalPromptCell" title:@"Ask over other apps" on:[AGApprovalPresenter globalDialogsEnabled] action:@selector(globalPromptChanged:) indexPath:indexPath tableView:tableView];
@@ -325,6 +350,16 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 				cell.textLabel.text = @"Test the approval dialog";
 				return cell;
 			}
+		case AGSectionSandbox: {
+			NSArray *titles = [NSArray arrayWithObjects:@"Kernel sandbox", @"Block network", @"Writes only in workspace", @"Hide private data", @"Block system services", @"Block process takeover", nil];
+			NSString *key = [AGSandboxKeys() objectAtIndex:(NSUInteger)indexPath.row];
+			UITableViewCell *cell = [self switchCellWithID:[NSString stringWithFormat:@"SandboxCell%ld", (long)indexPath.row] title:[titles objectAtIndex:(NSUInteger)indexPath.row]
+				on:AGSwitchOn(key) action:@selector(sandboxSwitchChanged:) indexPath:indexPath tableView:tableView];
+			UISwitch *toggle = (UISwitch *)cell.accessoryView;
+			toggle.tag = indexPath.row;
+			toggle.enabled = (indexPath.row == 0) || AGSwitchOn(@"agent_sandbox");   // the others do nothing while the master switch is off
+			return cell;
+		}
 		case AGSectionTLS:
 			return [self switchCellWithID:@"TLSCell" title:@"Allow insecure TLS" on:[AGHTTPClient isInsecureTLSEnabled] action:@selector(tlsSwitchChanged:) indexPath:indexPath tableView:tableView];
 		default: {
@@ -359,6 +394,13 @@ enum { AGSectionWorkspace = 0, AGSectionLimits, AGSectionBackground, AGSectionTL
 }
 
 - (void)backgroundChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_background_enabled"]; }
+- (void)autoBackgroundChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_auto_background"]; }
+- (void)sandboxSwitchChanged:(UISwitch *)sender {
+	NSArray *keys = AGSandboxKeys();
+	if (sender.tag < 0 || (NSUInteger)sender.tag >= [keys count]) return;
+	[self setBool:sender.isOn forKey:[keys objectAtIndex:(NSUInteger)sender.tag]];
+	if (sender.tag == 0) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:AGSectionSandbox] withRowAnimation:UITableViewRowAnimationNone];
+}
 - (void)globalPromptChanged:(UISwitch *)sender { [self setBool:sender.isOn forKey:@"agent_global_prompts"]; }
 
 - (void)tlsSwitchChanged:(UISwitch *)sender {

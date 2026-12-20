@@ -1,4 +1,5 @@
 #import "AGConversationStore.h"
+#import "AGNotes.h"
 #import "AGConversation.h"
 #import "AGMessage.h"
 
@@ -319,6 +320,7 @@ static NSMutableDictionary *AGPendingSaves(void) {
 	if ([identifier length] == 0) return NO;
 	NSString *path = [self pathForConversationIdentifier:identifier];
 	if ([[NSFileManager defaultManager] fileExistsAtPath:path]) [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+	[AGNotes deleteNotesForConversation:identifier];   // the chat's scratch pad goes with it
 	// The queue may already be the caller (performSave -> delete), so touch the index directly.
 	NSMutableDictionary *index = [NSMutableDictionary dictionaryWithContentsOfFile:[self indexPath]];
 	if ([index objectForKey:identifier] != nil) { [index removeObjectForKey:identifier]; [index writeToFile:[self indexPath] atomically:YES]; }

@@ -8,7 +8,17 @@ NSString * const AGToolEditFile        = @"editFile";
 NSString * const AGToolDeleteFile      = @"deleteFile";
 NSString * const AGToolWebSearch       = @"webSearch";
 NSString * const AGToolDownloadFile    = @"downloadFile";
+NSString * const AGToolReadWebPage     = @"readWebPage";
 NSString * const AGToolGitClone        = @"gitClone";
+NSString * const AGToolLoadSkill       = @"loadSkill";
+NSString * const AGToolDisassemble     = @"disassemble";
+NSString * const AGToolTodos           = @"todos";
+NSString * const AGToolNotes           = @"notes";
+NSString * const AGToolListDirectory   = @"listDirectory";
+NSString * const AGToolFindFiles       = @"findFiles";
+NSString * const AGToolSearchText      = @"searchText";
+NSString * const AGToolJobs            = @"jobs";
+NSString * const AGToolAskUser         = @"askUser";
 
 static NSString * const AGConfirmNetworkKey = @"agent_confirm_network";
 
@@ -29,7 +39,19 @@ static NSDictionary *AGToolInfo(NSString *name, NSString *title, NSString *summa
 			AGToolInfo(AGToolWriteFile,       @"Write Files",  @"Lets the model create or overwrite files in the workspace.", @"Workspace", YES),
 			AGToolInfo(AGToolEditFile,        @"Edit Files",   @"Lets the model change part of an existing file.", @"Workspace", YES),
 			AGToolInfo(AGToolDeleteFile,      @"Delete Files", @"Lets the model move files to the workspace trash (you are asked first unless you switched that off).", @"Workspace", YES),
+			AGToolInfo(AGToolLoadSkill,       @"Skills",       @"Lets the model load the how-to guides built into the app (building with Theos, reverse engineering) instead of working the toolchain out by trial and error.", @"Workspace", YES),
+			AGToolInfo(AGToolListDirectory,   @"List Folder",  @"Lets the model list a folder (names and sizes) without running ls. Hidden files and build folders are left out.", @"Workspace", YES),
+			AGToolInfo(AGToolFindFiles,       @"Find Files",   @"Lets the model find files by name pattern (*.m, src/**/*.h) with a short, capped result list.", @"Workspace", YES),
+			AGToolInfo(AGToolSearchText,      @"Search Text",  @"Lets the model search the text of files in the workspace (regular expression or plain text) and get file:line results, capped.", @"Workspace", YES),
+			AGToolInfo(AGToolTodos,           @"Task List",    @"Lets the model keep a short checklist for multi-step work. The list is also put back into the prompt so the plan survives long chats.", @"Workspace", YES),
+			AGToolInfo(AGToolNotes,           @"Chat Notes",   @"Lets the model keep a small scratch pad for this chat (1500 characters). The notes are shown back to it on every turn, so key facts survive when old messages are trimmed. They belong to the chat and are deleted with it.", @"Workspace", YES),
+			AGToolInfo(AGToolJobs,            @"Background Jobs", @"Lets the model check on or stop commands that were moved to the background because they ran longer than the command timeout (Settings > Agent).", @"Workspace", YES),
+			AGToolInfo(AGToolAskUser,         @"Ask Me",       @"Lets the model ask you a question (optionally with choices) when it needs a decision. Its turn ends and your next message is the answer.", @"Workspace", YES),
+#if defined(AG_HAVE_CAPSTONE)
+			AGToolInfo(AGToolDisassemble,     @"Disassemble",  @"Lets the model disassemble ARM / Thumb / ARM64 code in a Mach-O or raw binary in the workspace (built-in Capstone).", @"Workspace", YES),
+#endif
 			AGToolInfo(AGToolWebSearch,       @"Web Search",   @"Lets the model search the web. Your search words are sent to DuckDuckGo.", @"Internet", YES),
+			AGToolInfo(AGToolReadWebPage,     @"Read Web Pages", @"Lets the model read a web page as plain text (title, headings, text and a numbered list of links). Nothing is saved. Pages that need JavaScript cannot be read.", @"Internet", YES),
 			AGToolInfo(AGToolDownloadFile,    @"Download Files", @"Lets the model download a file from a web address into the workspace.", @"Internet", YES),
 			AGToolInfo(AGToolGitClone,        @"Clone Repositories", @"Lets the model fetch a GitHub repository into the workspace (a snapshot of the files, without git history).", @"Internet", YES),
 			nil];

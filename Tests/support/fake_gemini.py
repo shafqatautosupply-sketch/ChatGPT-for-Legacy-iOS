@@ -5,6 +5,8 @@
 import http.server, json, sys
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 SAME = len(sys.argv) > 2 and sys.argv[2] == "same"   # always the same command: a stuck model
+NOTES = len(sys.argv) > 2 and sys.argv[2] == "notes"   # first answer writes a note; the second request must carry it in the system prompt
+ASK = len(sys.argv) > 2 and sys.argv[2] == "ask"     # first answer is an askUser call; anything after it is a test failure
 count = {"n": 0}
 
 def validate_openai(body, auth):
@@ -59,6 +61,14 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"choices": [{"index": 0, "message": msg, "finish_reason": fin}],
                 "usage": {"prompt_tokens": 100, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 64}}})
         # Gemini
-        part = {"functionCall": {"name": "runShellCommand", "args": {"command": cmd}}} if count["n"] <= N else {"text": "All done."}
+        if NOTES:
+            if count["n"] == 1: part = {"functionCall": {"name": "notes", "args": {"action": "add", "text": "sdk is 6.1"}}}
+            else: part = {"text": "NOTE-SEEN" if "sdk is 6.1" in json.dumps(body.get("systemInstruction") or body.get("system_instruction") or "") else "NOTE-MISSING"}
+        elif ASK and count["n"] == 1:
+            part = {"functionCall": {"name": "askUser", "args": {"question": "Which target?", "options": ["iOS 6", "iOS 9"]}}}
+        elif ASK:
+            part = {"text": "All done."}
+        else:
+            part = {"functionCall": {"name": "runShellCommand", "args": {"command": cmd}}} if count["n"] <= N else {"text": "All done."}
         self.reply(200, {"candidates": [{"content": {"role": "model", "parts": [part]}}], "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 5}})
 http.server.ThreadingHTTPServer(('127.0.0.1', 8082), H).serve_forever()

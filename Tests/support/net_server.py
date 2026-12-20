@@ -1,5 +1,14 @@
 # Local server for NetworkToolsTests: downloads, redirects, size limit, errors.
 import http.server, sys, urllib.parse
+DOC = b"""<!DOCTYPE html><html><head><title>Sample &amp;  Docs</title><style>body{color:red}</style>
+<script>var x = "<p>script text</p>";</script></head><body><nav><a href="/home">Home</a></nav><h1>Main   Title</h1>
+<p>First paragraph with <b>bold</b> and a <a href="/dl/pkg-1.0.tar.gz">download link</a>.<br>Second line &lt;ok&gt; &amp; fine.</p>
+<ul><li>one</li><li>two <a href='https://example.com/x#frag'>ext</a></li></ul>
+<pre>def f():
+    return 1</pre>
+<table><tr><td>a</td><td>b</td></tr></table>
+<a href="javascript:void(0)">js</a><a href="#top">top</a><a href="mailto:a@b.c">mail</a><a href="/home">Home again</a>
+<!-- hidden comment --><noscript>enable js</noscript><h2>Sub</h2><p>End.</p></body></html>"""
 DDG = {"html": 0, "lite": 0, "warm_html": 0, "warm_lite": 0}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -17,6 +26,14 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == '/nf': self.send(404, b'nope')
         elif p == '/page': self.send(200, b'<!DOCTYPE html><html><body>sign in</body></html>', 'text/html')
         elif p.startswith('/dl/'): self.send(200, b'named')
+        elif p == '/doc': self.send(200, DOC, 'text/html; charset=utf-8')
+        elif p == '/doc-redir': self.send(302, extra={'Location': '/doc'})
+        elif p == '/text': self.send(200, b'just text\nline two', 'text/plain')
+        elif p == '/json': self.send(200, b'{"name": "pkg", "version": "1.0"}', 'application/json')
+        elif p == '/long': self.send(200, ('<html><body>' + ''.join('<p>Paragraph %d %s</p>' % (i, 'word ' * 60) for i in range(60)) + '</body></html>').encode(), 'text/html')
+        elif p == '/js-only': self.send(200, b'<html><head><title>App</title></head><body><div id=root></div><script>render()</script></body></html>', 'text/html')
+        elif p == '/bin2': self.send(200, b'PK\x03\x04\x00\x00binary', 'application/zip')
+        elif p == '/latin1': self.send(200, b'<html><body><p>caf\xe9 cr\xe8me</p></body></html>', 'text/html; charset=iso-8859-1')
         elif p in ('/ddg/html/', '/ddg/lite/'):
             DDG['warm_' + p.split('/')[2]] += 1
             self.send(200, b'<html><form>search</form></html>', 'text/html', {'Set-Cookie': 'sid=abc; Path=/'})

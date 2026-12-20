@@ -36,6 +36,41 @@ int main(){ @autoreleasepool {
   CHECK("switches: network and mach-lookup denials can be turned off", !HAS(p, @"(deny network*)") && !HAS(p, @"(deny mach-lookup)") && HAS(p, @"(deny mach-priv-task-port)"));
   [d removeObjectForKey:@"agent_sandbox_deny_network"]; [d removeObjectForKey:@"agent_sandbox_deny_mach"];
 
+  // One switch per rule: each rule disappears from the profile when its switch is off, the others stay.
+  {
+    NSString *(^profileWith)(NSString *) = ^NSString *(NSString *offKey) {
+      if (offKey) [d setObject:[NSNumber numberWithBool:NO] forKey:offKey];
+      NSString *prof = [AGSandbox profileForWorkspace:@"/tmp/agsb/ws" reason:NULL];
+      if (offKey) [d removeObjectForKey:offKey];
+      return prof; };
+    NSString *base = profileWith(nil);
+    NSString *noNet = profileWith(@"agent_sandbox_deny_network"), *noWrite = profileWith(@"agent_sandbox_confine_writes"), *noHome = profileWith(@"agent_sandbox_hide_home"),
+             *noMach = profileWith(@"agent_sandbox_deny_mach"), *noTask = profileWith(@"agent_sandbox_deny_task_ports");
+    CHECK("switch: network off removes only the network rule", !HAS(noNet, @"(deny network*)") && HAS(noNet, @"(deny file-write*)") && HAS(noNet, @"(deny file-read*") && HAS(noNet, @"(deny mach-lookup)") && HAS(noNet, @"(deny mach-priv-task-port)"));
+    CHECK("switch: write confinement off removes only the write rules", !HAS(noWrite, @"(deny file-write*)") && !HAS(noWrite, @"file-write*") && HAS(noWrite, @"(deny network*)") && HAS(noWrite, @"(deny file-read*") && HAS(noWrite, @"(deny mach-lookup)"));
+    CHECK("switch: hide-home off removes the read rules and the read-only extras", !HAS(noHome, @"file-read*") && HAS(noHome, @"(deny file-write*)") && HAS(noHome, @"(deny network*)"));
+    CHECK("switch: mach off removes only mach-lookup", !HAS(noMach, @"(deny mach-lookup)") && HAS(noMach, @"(deny mach-priv-task-port)") && HAS(noMach, @"(deny network*)"));
+    CHECK("switch: task ports off removes only that rule", !HAS(noTask, @"mach-priv-task-port") && HAS(noTask, @"(deny mach-lookup)"));
+    CHECK("defaults still give the full profile, in the old order", [base isEqualToString:@"(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath \"/tmp/agsb/ws\"))(allow file-write* (literal \"/dev/null\"))(deny file-read* (subpath \"/private/var/mobile\"))(allow file-read* (subpath \"/tmp/agsb/ws\"))(allow file-read* (subpath \"/tmp/agsb/theos\"))(allow file-read* (subpath \"/tmp/agsb/extra\"))(deny mach-lookup)(deny mach-priv-task-port)"]);
+    // The workspace only has to be sensible for the rules that use it.
+    [d setObject:[NSNumber numberWithBool:NO] forKey:@"agent_sandbox_confine_writes"]; [d setObject:[NSNumber numberWithBool:NO] forKey:@"agent_sandbox_hide_home"];
+    NSString *whyBroad = nil; NSString *broad = [AGSandbox profileForWorkspace:@"/" reason:&whyBroad];
+    CHECK("switch: with writes and home reads off, a broad workspace no longer matters", broad != nil && whyBroad == nil && HAS(broad, @"(deny network*)") && !HAS(broad, @"file-"));
+    [d removeObjectForKey:@"agent_sandbox_confine_writes"]; [d removeObjectForKey:@"agent_sandbox_hide_home"];
+    CHECK("write confinement on: a broad workspace is still refused", [AGSandbox profileForWorkspace:@"/" reason:&whyBroad] == nil && whyBroad != nil);
+
+    CHECK("confinesWrites: on by default, off with its switch or the master switch", [AGSandbox confinesWrites] && ({ [d setObject:[NSNumber numberWithBool:NO] forKey:@"agent_sandbox_confine_writes"]; BOOL a = ![AGSandbox confinesWrites]; [d removeObjectForKey:@"agent_sandbox_confine_writes"]; a; }) && ({ [d setObject:[NSNumber numberWithBool:NO] forKey:@"agent_sandbox"]; BOOL b = ![AGSandbox confinesWrites]; [d removeObjectForKey:@"agent_sandbox"]; b; }));
+    NSArray *all = [NSArray arrayWithObjects:@"agent_sandbox_deny_network", @"agent_sandbox_confine_writes", @"agent_sandbox_hide_home", @"agent_sandbox_deny_mach", @"agent_sandbox_deny_task_ports", nil];
+    CHECK("hasActiveRestrictions: yes by default", [AGSandbox hasActiveRestrictions]);
+    for (NSString *k in all) [d setObject:[NSNumber numberWithBool:NO] forKey:k];
+    NSString *whyNone = nil; NSString *noneProfile = nil;
+    CHECK("hasActiveRestrictions: no when every restriction switch is off; the sandbox is then not expected and prepare says why", ![AGSandbox hasActiveRestrictions] && ![AGSandbox isExpected] && ![AGSandbox prepareForWorkspace:@"/tmp/agsb/ws" profile:&noneProfile reason:&whyNone] && noneProfile == nil && HAS(whyNone, @"every sandbox restriction is turned off"));
+    for (NSString *k in all) [d removeObjectForKey:k];
+    [d setObject:[NSNumber numberWithBool:NO] forKey:@"agent_sandbox_deny_network"];
+    CHECK("hasActiveRestrictions: one switch is enough", [AGSandbox hasActiveRestrictions]);
+    [d removeObjectForKey:@"agent_sandbox_deny_network"];
+  }
+
   why = nil;
   CHECK("workspace '/' is refused", [AGSandbox profileForWorkspace:@"/" reason:&why] == nil && why != nil);
   why = nil;

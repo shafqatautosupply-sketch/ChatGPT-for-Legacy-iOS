@@ -216,6 +216,10 @@ static BOOL AGRegexMatches(NSString *pattern, NSString *text) {
 		exact = [NSArray arrayWithObjects:@"-f", @"--file", @"-i", @"--include", @"-l", @"--load", @"-E", @"--exec", nil];
 	} else if ([bin isEqualToString:@"sed"]) {
 		exact = [NSArray arrayWithObjects:@"-f", @"--file", nil];
+	} else if ([bin isEqualToString:@"patch"]) {
+		// Redirect where patch reads/writes. Glued forms (-dDIR, -oFILE, -rFILE) are caught by the prefixes.
+		exact = [NSArray arrayWithObjects:@"-d", @"--directory", @"-o", @"--output", @"-r", @"--reject-file", nil];
+		prefixes = [NSArray arrayWithObjects:@"-d", @"-o", @"-r", nil];
 	}
 
 	for (NSUInteger i = 1; i < [argv count]; i++) {
@@ -284,7 +288,17 @@ static BOOL AGRegexMatches(NSString *pattern, NSString *text) {
 	}
 
 	// Which commands write to which argument positions (protects Theos internals).
-	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", nil];
+	// sed -i edits its file operands in place, so they count as write targets. Short options
+	// can be bundled (-ni, -Ei, -i.bak); the long form is --in-place[=SUFFIX].
+	BOOL sedInPlace = NO;
+	if ([bin isEqualToString:@"sed"]) {
+		for (NSUInteger j = 1; j < [argv count]; j++) {
+			NSString *a = [argv objectAtIndex:j];
+			if ([a isEqualToString:@"--in-place"] || [a hasPrefix:@"--in-place="] ||
+				(![a hasPrefix:@"--"] && AGRegexMatches(@"^-[A-Za-z]*i", a))) { sedInPlace = YES; break; }
+		}
+	}
+	NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", @"patch", nil];
 	BOOL writesLast = [bin isEqualToString:@"cp"] || [bin isEqualToString:@"ln"];
 
 	NSUInteger lastNonOption = NSNotFound;
@@ -297,7 +311,7 @@ static BOOL AGRegexMatches(NSString *pattern, NSString *text) {
 
 	for (NSUInteger i = 1; i < [argv count]; i++) {
 		NSString *arg = [argv objectAtIndex:i];
-		BOOL isWriteTarget = [writesAll containsObject:bin] || (writesLast && i == lastNonOption);
+		BOOL isWriteTarget = [writesAll containsObject:bin] || sedInPlace || (writesLast && i == lastNonOption);
 
 		if ([arg hasPrefix:@"-"] && [arg length] > 1) {
 			NSString *value = nil;

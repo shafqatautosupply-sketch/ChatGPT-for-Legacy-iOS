@@ -15,11 +15,20 @@
 static const CGFloat AGTextViewHorizontalPadding = 16.0f;
 static const CGFloat AGTextViewTopPadding = 8.0f;
 
+// Multi-line input box. One line is exactly the old 30pt text field in a 44pt toolbar.
+static const CGFloat AGInputFieldWidth = 248.0f;
+static const CGFloat AGInputFieldChrome = 12.0f;       // 30pt single line = 12 + one 18pt line
+static const CGFloat AGInputToolbarMargin = 14.0f;     // 44pt toolbar - 30pt field
+static const NSUInteger AGInputMaxLines = 5;           // beyond this the box scrolls
+
 @interface AGChatViewController () <UITextViewDelegate, AGConversationsViewControllerDelegate, UIGestureRecognizerDelegate, AGWebBridge>
 
 @property (nonatomic, retain) UITextView *chatTextView;
 @property (nonatomic, retain) UIToolbar *toolbar;
-@property (nonatomic, retain) UITextField *inputField;
+@property (nonatomic, retain) UITextView *inputField;       // the text you type (transparent, multi-line)
+@property (nonatomic, retain) UITextField *inputBackdrop;   // an empty rounded-rect text field: draws the native border/shadow
+@property (nonatomic, retain) UIView *inputContainer;
+@property (nonatomic, assign) CGFloat inputToolbarHeight;
 @property (nonatomic, retain) UIBarButtonItem *sendButton;
 @property (nonatomic, retain) NSString *currentConversationIdentifier;
 @property (nonatomic, retain) NSMutableAttributedString *fullChatAttributedString;
@@ -46,6 +55,9 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 @synthesize chatTextView = _chatTextView;
 @synthesize toolbar = _toolbar;
 @synthesize inputField = _inputField;
+@synthesize inputBackdrop = _inputBackdrop;
+@synthesize inputContainer = _inputContainer;
+@synthesize inputToolbarHeight = _inputToolbarHeight;
 @synthesize sendButton = _sendButton;
 @synthesize messages = _messages;
 @synthesize allMessages = _allMessages;
@@ -101,17 +113,38 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 	self.toolbar = toolbar;
 	[self.view addSubview:self.toolbar];
 
-	UITextField *inputField = [[[UITextField alloc] initWithFrame:CGRectMake(0, 0, 248, 30)] autorelease];
-	inputField.borderStyle = UITextBorderStyleRoundedRect;
+	// The visuals stay the system's own: an empty UITextField with the rounded-rect border draws the
+	// frame, inner shadow and white fill exactly as before. A transparent UITextView sits on top of it
+	// and does the typing, so line breaks survive pasting.
+	self.inputToolbarHeight = 44.0f;
+	UIView *inputContainer = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, AGInputFieldWidth, 30)] autorelease];
+	UITextField *backdrop = [[[UITextField alloc] initWithFrame:inputContainer.bounds] autorelease];
+	backdrop.borderStyle = UITextBorderStyleRoundedRect;
+	backdrop.userInteractionEnabled = NO;
+	backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	[inputContainer addSubview:backdrop];
+
+	UITextView *inputField = [[[UITextView alloc] initWithFrame:inputContainer.bounds] autorelease];
+	inputField.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	inputField.backgroundColor = [UIColor clearColor];
+	inputField.opaque = NO;
 	inputField.font = [UIFont systemFontOfSize:15.0f];
-	inputField.placeholder = @"";
-    inputField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+	// UITextView pads 8pt top and bottom; the 30pt field wants 6pt, so pull the text up by 2pt.
+	inputField.contentInset = UIEdgeInsetsMake(-2.0f, 0.0f, -2.0f, 0.0f);
+	inputField.bounces = NO;
+	inputField.alwaysBounceVertical = NO;
+	inputField.showsHorizontalScrollIndicator = NO;
+	inputField.scrollsToTop = NO;   // the status-bar tap belongs to the chat log
+	inputField.delegate = self;
+	[inputContainer addSubview:inputField];
+	self.inputContainer = inputContainer;
+	self.inputBackdrop = backdrop;
 	self.inputField = inputField;
     
     UIBarButtonItem *leftSpace = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFixedSpace target:nil action:nil] autorelease];
     leftSpace.width = -4.0;
     
-	UIBarButtonItem *inputItem = [[[UIBarButtonItem alloc] initWithCustomView:inputField] autorelease];
+	UIBarButtonItem *inputItem = [[[UIBarButtonItem alloc] initWithCustomView:inputContainer] autorelease];
     
     UIBarButtonItem *spacer = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil] autorelease];
     
@@ -148,7 +181,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
             self.toolbar.barStyle = UIBarStyleDefault;
         }
         if (self.inputField) {
-            self.inputField.backgroundColor = [UIColor whiteColor];
+            self.inputBackdrop.backgroundColor = [UIColor whiteColor];
             self.inputField.textColor = [UIColor blackColor];
         }
     } else {
@@ -162,7 +195,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
             self.toolbar.barStyle = UIBarStyleDefault;
         }
         if (self.inputField) {
-            self.inputField.backgroundColor = [UIColor whiteColor];
+            self.inputBackdrop.backgroundColor = [UIColor whiteColor];
             self.inputField.textColor = [UIColor blackColor];
         }
     }
@@ -336,6 +369,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
     if ([trimmedText length] == 0) return;
 
     self.inputField.text = @"";
+    [self updateInputHeightAnimated:NO];
     [self dismissKeyboard];
     [self submitUserText:trimmedText];
 }
@@ -348,7 +382,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 
     self.requestInFlight = YES;
     [self updateSendButtonTitle];
-    [AGChatClient createChatCompletionWithMessages:self.allMessages];
+    [AGChatClient createChatCompletionWithMessages:self.allMessages conversationID:self.currentConversationIdentifier];
 }
 
 - (void)updateSendButtonTitle {
@@ -415,7 +449,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 
 - (void)layoutForCurrentBounds {
     CGRect bounds = self.view.bounds;
-    CGFloat toolbarHeight = 44.0f;
+    CGFloat toolbarHeight = [self currentToolbarHeight];
     CGFloat bottomInset = self.keyboardOverlapHeight;
     
     self.toolbar.frame = CGRectMake(0.0f, bounds.size.height - bottomInset - toolbarHeight, bounds.size.width, toolbarHeight);
@@ -432,7 +466,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
     CGFloat contentHeight = self.chatTextView.contentSize.height;
     CGFloat visibleHeight = self.chatTextView.bounds.size.height;
     if (contentHeight > visibleHeight) {
-        CGPoint bottomOffset = CGPointMake(0.0f, contentHeight - visibleHeight + 44.0f);
+        CGPoint bottomOffset = CGPointMake(0.0f, contentHeight - visibleHeight + [self currentToolbarHeight]);
         if (animated) [UIView animateWithDuration:0.25f animations:^{ self.chatTextView.contentOffset = bottomOffset; }];
         else self.chatTextView.contentOffset = bottomOffset;
     }
@@ -465,6 +499,45 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 - (void)persistCurrentConversation {
     // The snapshot is taken here (main thread); the store writes it on its own serial queue.
     [AGConversationStore saveMessagesAsync:self.allMessages conversationID:self.currentConversationIdentifier title:nil];
+}
+
+#pragma mark - Multi-line input
+
+- (CGFloat)currentToolbarHeight { return (self.inputToolbarHeight >= 44.0f) ? self.inputToolbarHeight : 44.0f; }
+
+- (void)textViewDidChange:(UITextView *)textView {
+    if (textView == self.inputField) [self updateInputHeightAnimated:YES];
+}
+
+/// Grows the box with its text (1 to AGInputMaxLines lines), then lays the toolbar and chat out again.
+- (void)updateInputHeightAnimated:(BOOL)animated {
+    UITextView *field = self.inputField;
+    if (field == nil) return;
+    CGFloat lineHeight = ceilf(field.font.lineHeight);
+    NSString *text = (field.text != nil) ? field.text : @"";
+    // sizeWithFont ignores a trailing line break, but the caret is already on the next line.
+    if ([text length] == 0 || [text hasSuffix:@"\n"]) text = [text stringByAppendingString:@"x"];
+    CGFloat wrapWidth = AGInputFieldWidth - AGTextViewHorizontalPadding;
+    CGSize size = [text sizeWithFont:field.font constrainedToSize:CGSizeMake(wrapWidth, CGFLOAT_MAX) lineBreakMode:NSLineBreakByWordWrapping];
+    NSUInteger lines = (NSUInteger)ceilf(size.height / lineHeight);
+    if (lines < 1) lines = 1;
+    if (lines > AGInputMaxLines) lines = AGInputMaxLines;
+
+    CGFloat fieldHeight = AGInputFieldChrome + lineHeight * (CGFloat)lines;
+    CGFloat toolbarHeight = fieldHeight + AGInputToolbarMargin;
+    if (fabsf((float)(toolbarHeight - self.inputToolbarHeight)) < 0.5f) return;
+    self.inputToolbarHeight = toolbarHeight;
+
+    void (^apply)(void) = ^{
+        self.inputContainer.frame = CGRectMake(0.0f, 0.0f, AGInputFieldWidth, fieldHeight);
+        [self layoutForCurrentBounds];
+        [self.toolbar setNeedsLayout];
+        [self.toolbar layoutIfNeeded];
+    };
+    if (animated) [UIView animateWithDuration:0.15 animations:apply];
+    else apply();
+    // Keep the caret line in view once the box stops growing.
+    if (lines == AGInputMaxLines && field.selectedRange.length == 0) [field scrollRangeToVisible:field.selectedRange];
 }
 
 - (void)dismissKeyboard { [self.inputField resignFirstResponder]; }
@@ -581,7 +654,7 @@ static const CGFloat AGTextViewTopPadding = 8.0f;
 
 - (void)dealloc {
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
-	[_chatTextView release]; [_toolbar release]; [_inputField release]; [_sendButton release]; [_messages release]; [_allMessages release]; [_currentConversationIdentifier release];
+	[_chatTextView release]; [_toolbar release]; [_inputField release]; [_inputBackdrop release]; [_inputContainer release]; [_sendButton release]; [_messages release]; [_allMessages release]; [_currentConversationIdentifier release];
 	[_fullChatAttributedString release];
 	[_segmentLengths release]; [_segmentHeights release];
 	[_tapGesture release];

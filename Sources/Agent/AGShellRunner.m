@@ -15,6 +15,13 @@
 #include <sys/wait.h>
 #include <sys/select.h>
 #include <sys/time.h>
+#include <pthread.h>
+
+/// Detached helper: reaps a child that SIGKILL could not remove, so it never lingers as a zombie.
+static void *AGReapThread(void *arg) { int status = 0; waitpid((pid_t)(intptr_t)arg, &status, 0); return NULL; }
+
+NSString * const AGShellRunnerTimeoutKey = @"AGShellRunnerTimeout";
+NSString * const AGShellRunnerOutputSinkKey = @"AGShellRunnerOutputSink";
 
 static const NSUInteger AGMaxLineLength = 8000;
 static const NSUInteger AGMaxCommandsPerLine = 12;
@@ -146,6 +153,21 @@ static NSString *AGGlobEscape(NSString *s) {
 }
 
 + (NSArray *)expandGlob:(NSString *)pattern cwd:(NSString *)cwd error:(NSString **)error {
+	// Authorise the wildcard-free directory part BEFORE globbing, so patterns cannot be used to
+	// enumerate (or crawl) protected directories. Matches are still validated per argument later.
+	NSRange meta = [pattern rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"*?["]];
+	if (meta.location != NSNotFound && meta.location > 0) {
+		NSRange slash = [pattern rangeOfString:@"/" options:NSBackwardsSearch range:NSMakeRange(0, meta.location)];
+		if (slash.location != NSNotFound) {
+			NSString *dir = (slash.location == 0) ? @"/" : [pattern substringToIndex:slash.location];
+			NSString *reason = nil;
+			if ([AGGuardrails authorizePath:dir relativeTo:cwd forWrite:NO reason:&reason] == nil) {
+				if (error) *error = [NSString stringWithFormat:@"[GUARDRAIL TRIGGERED] %@", reason];
+				return nil;
+			}
+		}
+	}
+
 	BOOL absolute = [pattern hasPrefix:@"/"];
 	NSString *prefix = [AGGlobEscape(cwd) stringByAppendingString:@"/"];
 	NSString *full = absolute ? pattern : [prefix stringByAppendingString:pattern];
@@ -283,6 +305,17 @@ static void AGFreeCStringArray(char **array) {
 	if (pipe(pipeFds) != 0) { *exitCodeOut = 127; return @"Error: could not create pipe."; }
 	int devNull = open("/dev/null", O_RDONLY);
 
+	// Exec handshake: this pipe's write end is close-on-exec, so the parent sees EOF as soon as the
+	// child has exec'd (or died). A child that hangs BEFORE exec (e.g. inside sandbox_init after a
+	// fork() of a multi-threaded app) never closes it, and the parent can give up after a few seconds.
+	int execPipe[2] = { -1, -1 };
+	if (pipe(execPipe) == 0) {
+		fcntl(execPipe[0], F_SETFD, FD_CLOEXEC);
+		fcntl(execPipe[1], F_SETFD, FD_CLOEXEC);
+	} else {
+		execPipe[0] = execPipe[1] = -1;
+	}
+
 	// Everything the child needs is prepared BEFORE fork(): after fork only
 	// async-signal-safe calls are legal in a multi-threaded process.
 	char *cPath = strdup([path fileSystemRepresentation]);
@@ -297,6 +330,7 @@ static void AGFreeCStringArray(char **array) {
 		sandboxInit = [AGSandbox initFunction];
 		if (sandboxInit == NULL) {
 			close(pipeFds[0]); close(pipeFds[1]); if (devNull >= 0) close(devNull);
+			if (execPipe[0] >= 0) { close(execPipe[0]); close(execPipe[1]); }
 			free(cPath); free(cCwd); AGFreeCStringArray(cArgv); AGFreeCStringArray(cEnv);
 			*exitCodeOut = AGSandboxFailExit;
 			return @"[GUARDRAIL] The sandbox could not be applied; the command was not run.";
@@ -314,7 +348,7 @@ static void AGFreeCStringArray(char **array) {
 		dup2(pipeFds[1], 1);
 		dup2(pipeFds[1], 2);
 		// Do not hand the app's other descriptors (sockets, open files) to the command.
-		for (int fd = 3; fd < maxFd; fd++) close(fd);
+		for (int fd = 3; fd < maxFd; fd++) { if (fd != execPipe[1]) close(fd); }
 		if (cProfile != NULL) {
 			char *sandboxError = NULL;
 			if (sandboxInit(cProfile, 0, &sandboxError) != 0) _exit(AGSandboxFailExit);
@@ -324,20 +358,38 @@ static void AGFreeCStringArray(char **array) {
 	}
 
 	close(pipeFds[1]);
+	if (execPipe[1] >= 0) close(execPipe[1]);
 	if (devNull >= 0) close(devNull);
 	free(cPath); free(cCwd); free(cProfile); AGFreeCStringArray(cArgv); AGFreeCStringArray(cEnv);
 
-	if (pid < 0) { close(pipeFds[0]); *exitCodeOut = 127; return @"Error: could not start process."; }
+	if (pid < 0) { close(pipeFds[0]); if (execPipe[0] >= 0) close(execPipe[0]); *exitCodeOut = 127; return @"Error: could not start process."; }
 	setpgid(pid, pid); // also from the parent, to close the race with the child
 
 	NSMutableData *head = [NSMutableData data];
 	NSMutableData *tail = [NSMutableData data];
 	unsigned long long dropped = 0;
-	BOOL timedOut = NO, wasCancelled = NO, eof = NO;
+	BOOL timedOut = NO, wasCancelled = NO, eof = NO, setupHung = NO, unkillable = NO;
 	NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout;
 	char buffer[4096];
+	void (^outputSink)(const char *, size_t) = NULL;
+	NSValue *sinkValue = [[[NSThread currentThread] threadDictionary] objectForKey:AGShellRunnerOutputSinkKey];
+	if ([sinkValue isKindOfClass:[NSValue class]]) outputSink = (void (^)(const char *, size_t))[sinkValue pointerValue];
 
-	while (!eof) {
+	if (execPipe[0] >= 0) {
+		NSTimeInterval startDeadline = [NSDate timeIntervalSinceReferenceDate] + 15.0;
+		for (;;) {
+			fd_set startSet; FD_ZERO(&startSet); FD_SET(execPipe[0], &startSet);
+			struct timeval stv; stv.tv_sec = 0; stv.tv_usec = 100000;
+			int sr = select(execPipe[0] + 1, &startSet, NULL, NULL, &stv);
+			if (sr > 0) break;                              // EOF: exec happened (or the child died)
+			if (sr < 0 && errno != EINTR) break;
+			if (cancelled != nil && cancelled()) { wasCancelled = YES; break; }
+			if ([NSDate timeIntervalSinceReferenceDate] > startDeadline) { setupHung = YES; break; }
+		}
+		close(execPipe[0]);
+	}
+
+	while (!eof && !setupHung && !wasCancelled) {
 		if (cancelled != nil && cancelled()) { wasCancelled = YES; break; }
 		if ([NSDate timeIntervalSinceReferenceDate] > deadline) { timedOut = YES; break; }
 
@@ -349,6 +401,7 @@ static void AGFreeCStringArray(char **array) {
 
 		ssize_t n = read(pipeFds[0], buffer, sizeof(buffer));
 		if (n > 0) {
+			if (outputSink != NULL) outputSink(buffer, (size_t)n);
 			if ([head length] < AGHeadKeep) {
 				size_t room = AGHeadKeep - [head length];
 				size_t take = ((size_t)n < room) ? (size_t)n : room;
@@ -371,7 +424,7 @@ static void AGFreeCStringArray(char **array) {
 	}
 	close(pipeFds[0]);
 
-	if (timedOut || wasCancelled) kill(-pid, SIGKILL);
+	if (timedOut || wasCancelled || setupHung) kill(-pid, SIGKILL);
 
 	// Reap. The child may have closed stdout but still be running: bound the wait.
 	int status = 0; BOOL reaped = NO;
@@ -379,10 +432,26 @@ static void AGFreeCStringArray(char **array) {
 		pid_t r = waitpid(pid, &status, WNOHANG);
 		if (r == pid) { reaped = YES; break; }
 		if (r < 0 && errno != EINTR) { reaped = YES; break; }
-		if ([NSDate timeIntervalSinceReferenceDate] > deadline + 2.0 || timedOut || wasCancelled) {
+		if ([NSDate timeIntervalSinceReferenceDate] > deadline + 2.0 || timedOut || wasCancelled || setupHung) {
 			kill(-pid, SIGKILL);
-			waitpid(pid, &status, 0);
-			if (!timedOut && !wasCancelled) timedOut = YES;
+			// Never block here: a process stuck in the kernel survives SIGKILL, and an unbounded
+			// waitpid() would freeze the whole tool call (the model would never get a result).
+			BOOL gone = NO;
+			for (int k = 0; k < 200; k++) {
+				pid_t w = waitpid(pid, &status, WNOHANG);
+				if (w == pid || (w < 0 && errno != EINTR)) { gone = YES; break; }
+				usleep(10000);
+			}
+			if (!gone) {
+				unkillable = YES;
+				status = 0;
+				pthread_attr_t reaperAttr; pthread_t reaper;
+				pthread_attr_init(&reaperAttr);
+				pthread_attr_setdetachstate(&reaperAttr, PTHREAD_CREATE_DETACHED);
+				pthread_create(&reaper, &reaperAttr, AGReapThread, (void *)(intptr_t)pid);   // collects the zombie if it ever dies
+				pthread_attr_destroy(&reaperAttr);
+			}
+			if (!timedOut && !wasCancelled && !setupHung) timedOut = YES;
 			reaped = YES;
 			break;
 		}
@@ -394,6 +463,7 @@ static void AGFreeCStringArray(char **array) {
 	NSString *signalNote = nil;
 	if (WIFEXITED(status)) code = WEXITSTATUS(status);
 	else if (WIFSIGNALED(status)) { code = 128 + WTERMSIG(status); signalNote = [NSString stringWithFormat:@"terminated by signal %d", WTERMSIG(status)]; }
+	if (setupHung || unkillable) code = 124;
 	*exitCodeOut = code;
 
 	NSMutableData *all = [NSMutableData dataWithData:head];
@@ -410,6 +480,8 @@ static void AGFreeCStringArray(char **array) {
 	NSMutableString *result = [NSMutableString stringWithString:text];
 	if (timedOut) [result appendFormat:@"\n[timed out after %.0fs; process killed]", timeout];
 	if (wasCancelled) [result appendString:@"\n[cancelled]"];
+	if (setupHung) [result appendString:@"\n[GUARDRAIL] The command never started (process setup hung for 15s) and was killed."];
+	if (unkillable) [result appendString:@"\n[the process could not be killed and was abandoned]"];
 	if (signalNote != nil && !timedOut && !wasCancelled) [result appendFormat:@"\n[%@]", signalNote];
 	if (sandboxProfile != nil && code == AGSandboxFailExit) [result appendString:@"\n[GUARDRAIL] The sandbox could not be applied; the command was not run."];
 	return result;
@@ -461,6 +533,12 @@ static void AGFreeCStringArray(char **array) {
 	NSTimeInterval timeout = (timeoutValue != nil) ? [timeoutValue doubleValue] : 120.0;
 	if (timeout < 1.0) timeout = 120.0;
 	if (timeout > 900.0) timeout = 900.0;
+	NSNumber *timeoutOverride = [[[NSThread currentThread] threadDictionary] objectForKey:AGShellRunnerTimeoutKey];
+	if ([timeoutOverride respondsToSelector:@selector(doubleValue)]) {   // set by AGJobs for background jobs
+		timeout = [timeoutOverride doubleValue];
+		if (timeout < 1.0) timeout = 1.0;
+		if (timeout > 86400.0) timeout = 86400.0;
+	}
 
 	NSSet *allowed = [AGGuardrails allowedBinaries];
 	NSMutableString *output = [NSMutableString string];
@@ -507,6 +585,9 @@ static void AGFreeCStringArray(char **array) {
 		if ([bin isEqualToString:@"rm"]) {
 			if (!sandboxed) {
 				return [NSString stringWithFormat:@"[GUARDRAIL TRIGGERED] 'rm' is only available while the kernel sandbox is active (%@) Use the deleteFile tool instead.", (sandboxReason != nil) ? sandboxReason : @"it is not."];
+			}
+			if (![AGSandbox confinesWrites]) {
+				return @"[GUARDRAIL TRIGGERED] 'rm' is only available while the kernel sandbox confines writes to the workspace (that switch is off in Settings > Agent Guardrails > Sandbox). Use the deleteFile tool instead.";
 			}
 			NSString *rmProblem = [self rmProblemForArgv:argv cwd:cwd workspace:workspaceRoot];
 			if (rmProblem != nil) return rmProblem;

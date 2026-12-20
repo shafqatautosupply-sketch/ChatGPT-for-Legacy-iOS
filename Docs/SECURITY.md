@@ -54,13 +54,20 @@ What it enforces (measured on iOS 6.1.3, iPhone 4s, with `Tools/sandbox-probe`):
   (no launchd, SpringBoard, ...). `agent_sandbox_deny_network` / `agent_sandbox_deny_mach` = NO turn these
   off if a tool needs them.
 - Descriptors other than 0-2 are closed in the child, so it cannot reuse the app's sockets or files.
-- `rm` is allowed (behind the confirmation prompt) **only while the sandbox is active**. It refuses the
-  workspace itself, its parents and the Theos folder.
+- `rm` is allowed (behind the confirmation prompt) **only while the sandbox is active and confines
+  writes to the workspace**. It refuses the workspace itself, its parents and the Theos folder.
 
 Before it is used, the app proves once per profile that the kernel really enforces it (a child applies
 it and must be refused when it creates a file in the home folder). If that fails, or `sandbox_init` is
 missing, commands run as before under the guardrails alone, a note says so, and `rm` is refused.
-Switch it off with `agent_sandbox` = NO.
+**Every rule has a switch** in Settings > Agent Guardrails > Command sandbox: the whole sandbox
+(`agent_sandbox`), network (`agent_sandbox_deny_network`), writes only in the workspace
+(`agent_sandbox_confine_writes`), hiding private data in /var/mobile (`agent_sandbox_hide_home`), Mach
+services (`agent_sandbox_deny_mach`) and taking over other processes (`agent_sandbox_deny_task_ports`).
+All default to on. Turning a switch off removes only that rule; with the master switch off, or with
+every rule off, commands run under the app's own path and command checks alone. Turning off write
+confinement also makes `rm` unavailable (use deleteFile), because the sandbox is what made `rm` safe.
+The self-test only demands that the kernel refuses an outside write while write confinement is on.
 
 **What the kernel sandbox does NOT do (measured):**
 

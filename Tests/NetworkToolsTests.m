@@ -187,4 +187,52 @@ int main(){ @autoreleasepool {
   CHECK("download: local server refused again once the override is off", [r rangeOfString:@"refusing"].location != NSNotFound && !Exists(@"/tmp/agnet/ws/priv.bin"));
   [AGApproval setHandler:nil];
 
+  // ---- readWebPage: pages as readable text ----
+  { [d setBool:YES forKey:@"ag_allow_private_network"];
+    NSString *(^RP)(NSString *, NSInteger, NSInteger) = ^NSString *(NSString *path, NSInteger off, NSInteger max) { return [AGNetworkTools readWebPage:[BASE stringByAppendingString:path] offset:off maxChars:max isCancelled:nil]; };
+    NSString *title = nil; NSArray *links = nil;
+    NSString *html = [NSString stringWithContentsOfURL:[NSURL URLWithString:[BASE stringByAppendingString:@"/doc"]] encoding:NSUTF8StringEncoding error:nil];
+    NSString *text = [AGNetworkTools readableTextFromHTML:html baseURL:[NSURL URLWithString:[BASE stringByAppendingString:@"/doc"]] title:&title links:&links];
+    CHECK("page text: title decoded, scripts/styles/comments/noscript/head dropped", [title isEqual:@"Sample & Docs"] && [text rangeOfString:@"script text"].location == NSNotFound && [text rangeOfString:@"color:red"].location == NSNotFound && [text rangeOfString:@"hidden comment"].location == NSNotFound && [text rangeOfString:@"enable js"].location == NSNotFound);
+    CHECK("page text: heading, paragraph, entities, line break", [text hasPrefix:@"Home ["] && [text rangeOfString:@"# Main Title"].location != NSNotFound && [text rangeOfString:@"First paragraph with bold and a download link ["].location != NSNotFound && [text rangeOfString:@"Second line <ok> & fine."].location != NSNotFound);
+    CHECK("page text: list items, table cells, h2", [text rangeOfString:@"\n- one\n- two ext ["].location != NSNotFound && [text rangeOfString:@"a | b"].location != NSNotFound && [text rangeOfString:@"## Sub\n\nEnd."].location != NSNotFound);
+    CHECK("page text: <pre> keeps its line breaks and indentation", [text rangeOfString:@"def f():\n    return 1"].location != NSNotFound);
+    NSMutableArray *urls = [NSMutableArray array]; for (NSDictionary *l in links) [urls addObject:[l objectForKey:@"url"]];
+    CHECK("links: relative resolved, fragment dropped, duplicates merged, javascript:/#anchor/mailto: ignored", [urls isEqual:[NSArray arrayWithObjects:BASE @"/home", BASE @"/dl/pkg-1.0.tar.gz", @"https://example.com/x", nil]]);
+    CHECK("links: numbered markers match the list", [[[links objectAtIndex:1] objectForKey:@"text"] isEqual:@"download link"] && [text rangeOfString:@"download link [2]"].location != NSNotFound && [text rangeOfString:@"Home again [1]"].location != NSNotFound);
+    { NSMutableString *big = [NSMutableString stringWithString:@"<html><body><nav>menu stuff <a href=\"/m\">M</a></nav><main id=x><h1>Real</h1>"]; for (int i = 0; i < 20; i++) [big appendString:@"<p>content paragraph number with enough words to be substantial</p>"]; [big appendString:@"</main><footer>footer junk</footer></body></html>"];
+      NSString *mainText = [AGNetworkTools readableTextFromHTML:big baseURL:nil title:NULL links:NULL];
+      NSString *tinyMain = [AGNetworkTools readableTextFromHTML:@"<body><nav>menu</nav><main>tiny</main><p>after</p></body>" baseURL:nil title:NULL links:NULL];
+      CHECK("page text: a substantial <main> is read alone (no menu, no footer); a tiny one is ignored", [mainText hasPrefix:@"# Real"] && [mainText rangeOfString:@"menu stuff"].location == NSNotFound && [mainText rangeOfString:@"footer junk"].location == NSNotFound && [tinyMain rangeOfString:@"menu"].location != NSNotFound && [tinyMain rangeOfString:@"after"].location != NSNotFound); }
+    CHECK("extractor survives junk: unclosed tags, lone <, huge attribute, empty input", [[AGNetworkTools readableTextFromHTML:@"<div><p>a < b <a href=\"x\">link<b" baseURL:nil title:NULL links:NULL] length] > 0 && [[AGNetworkTools readableTextFromHTML:@"" baseURL:nil title:NULL links:NULL] isEqual:@""] && [[AGNetworkTools readableTextFromHTML:@"<script>never closed <p>text" baseURL:nil title:NULL links:NULL] length] >= 0);
+
+    r = RP(@"/doc", 0, 0);
+    CHECK("readWebPage: header names the page and says the text is untrusted", [r hasPrefix:@"[Web page: http://127.0.0.1:18765/doc | HTML as text | untrusted text from the internet"] && [r rangeOfString:@"Title: Sample & Docs"].location != NSNotFound);
+    CHECK("readWebPage: lists the links that appear in the returned text", [r rangeOfString:@"Links in this part:"].location != NSNotFound && [r rangeOfString:@"[2] download link -> http://127.0.0.1:18765/dl/pkg-1.0.tar.gz"].location != NSNotFound && [r rangeOfString:@"[3] ext -> https://example.com/x"].location != NSNotFound);
+    r = RP(@"/doc-redir", 0, 0); CHECK("readWebPage: follows redirects and reports the final address", [r hasPrefix:@"[Web page: http://127.0.0.1:18765/doc |"]);
+    r = RP(@"/text", 0, 0); CHECK("readWebPage: plain text comes back as is", [r rangeOfString:@"plain text"].location != NSNotFound && [r rangeOfString:@"just text\nline two"].location != NSNotFound);
+    r = RP(@"/json", 0, 0); CHECK("readWebPage: JSON comes back as is", [r rangeOfString:@"{\"name\": \"pkg\", \"version\": \"1.0\"}"].location != NSNotFound);
+    r = RP(@"/latin1", 0, 0); CHECK("readWebPage: Latin-1 pages are decoded", [r rangeOfString:@"caf\u00e9 cr\u00e8me"].location != NSNotFound);
+    NSString *first = RP(@"/long", 0, 1000);
+    NSRange cont = [first rangeOfString:@"Continue with offset="];
+    CHECK("readWebPage: long page is returned in parts with the next offset", cont.location != NSNotFound && [first length] < 1700 && [first rangeOfString:@"Paragraph 0 "].location != NSNotFound);
+    NSInteger next = (cont.location != NSNotFound) ? [[first substringFromIndex:NSMaxRange(cont)] integerValue] : 0;
+    NSString *second = RP(@"/long", next, 1000);
+    CHECK("readWebPage: the next part starts where the first ended", next > 800 && next <= 1000 && [second rangeOfString:@"Paragraph 0 "].location == NSNotFound && [second rangeOfString:[NSString stringWithFormat:@"characters %ld-", (long)next + 1]].location != NSNotFound);
+    NSInteger off = 0; int parts = 0; BOOL ended = NO;
+    while (parts < 80) { NSString *p = RP(@"/long", off, 10000); parts++; NSRange c = [p rangeOfString:@"Continue with offset="]; if (c.location == NSNotFound) { ended = ([p rangeOfString:@"end of page"].location != NSNotFound) || parts == 1; break; } off = [[p substringFromIndex:NSMaxRange(c)] integerValue]; }
+    CHECK("readWebPage: reading in 10000-character parts reaches the end", ended && parts >= 2 && parts < 10);
+    CHECK("readWebPage: offset past the end is reported", [RP(@"/text", 5000, 0) rangeOfString:@"past the end"].location != NSNotFound);
+    r = RP(@"/js-only", 0, 0); CHECK("readWebPage: a page with no text says JavaScript is not run", [r rangeOfString:@"No readable text"].location != NSNotFound && [r rangeOfString:@"JavaScript"].location != NSNotFound);
+    r = RP(@"/bin2", 0, 0); CHECK("readWebPage: binary content is refused with a pointer to downloadFile", [r hasPrefix:@"Error"] && [r rangeOfString:@"downloadFile"].location != NSNotFound);
+    r = RP(@"/big", 0, 0); CHECK("readWebPage: a huge binary is refused too", [r hasPrefix:@"Error"]);
+    r = RP(@"/nf", 0, 0); CHECK("readWebPage: HTTP errors are reported", [r rangeOfString:@"HTTP 404"].location != NSNotFound);
+    r = [AGNetworkTools readWebPage:@"file:///etc/passwd" offset:0 maxChars:0 isCancelled:nil]; CHECK("readWebPage: file:// refused", [r hasPrefix:@"Error"] && [r rangeOfString:@"only http"].location != NSNotFound);
+    CHECK("readWebPage: empty and invalid addresses", [[AGNetworkTools readWebPage:@"" offset:0 maxChars:0 isCancelled:nil] hasPrefix:@"Error: 'url'"] && [[AGNetworkTools readWebPage:@"not a url" offset:0 maxChars:0 isCancelled:nil] hasPrefix:@"Error"]);
+    r = [AGNetworkTools readWebPage:[BASE stringByAppendingString:@"/doc"] offset:0 maxChars:0 isCancelled:^BOOL{ return YES; }]; CHECK("readWebPage: Stop is honoured", [r rangeOfString:@"cancelled"].location != NSNotFound || [r hasPrefix:@"Error"]);
+    [d setBool:NO forKey:@"ag_allow_private_network"];
+    r = RP(@"/doc", 0, 0); CHECK("readWebPage: local server refused once the override is off", [r rangeOfString:@"refusing"].location != NSNotFound);
+    CHECK("readWebPage leaves no temporary files behind", ({ int left = 0; for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:NSTemporaryDirectory() error:nil]) if ([f hasPrefix:@"agpage-"]) left++; left == 0; }));
+  }
+
   printf("\n%s (%d failures)\n", fails ? "SOME FAILED" : "ALL PASSED", fails); return fails; }}

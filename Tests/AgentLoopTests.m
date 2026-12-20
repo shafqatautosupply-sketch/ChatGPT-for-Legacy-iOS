@@ -4,6 +4,7 @@
 #import "AGChatClient.h"
 #import "AGProviderConfig.h"
 #import "AGMessage.h"
+#import "AGNotes.h"
 static int fails = 0;
 #define CHECK(name, ...) do{ BOOL ok=(__VA_ARGS__); printf("%s %s\n", ok?"PASS":"FAIL", name); if(!ok)fails++; }while(0)
 @interface Collector : NSObject { @public NSMutableArray *got; } @end
@@ -27,13 +28,21 @@ int main(int argc, char **argv){ @autoreleasepool {
   Collector *c = [[Collector alloc] init];
   [[NSNotificationCenter defaultCenter] addObserver:c selector:@selector(onMessage:) name:AGAPIResponseNotification object:nil];
   AGMessage *u = [AGMessage messageWithRole:@"user" content:@"analyse the project"];
-  [AGChatClient createChatCompletionWithMessages:[NSArray arrayWithObject:u]];   // test shim runs the loop synchronously
+  [d setObject:@"/tmp/agloop/notes" forKey:@"agent_notes_dir"];
+  if ([mode isEqual:@"notes"]) [AGChatClient createChatCompletionWithMessages:[NSArray arrayWithObject:u] conversationID:@"loop-notes-1"];
+  else [AGChatClient createChatCompletionWithMessages:[NSArray arrayWithObject:u]];   // test shim runs the loop synchronously
   int calls = 0, tools = 0, texts = 0; for (AGMessage *m in c->got) { if ([m.role isEqual:@"tool"]) tools++; else if ([m.toolCalls count]) calls++; else texts++; }
   printf("   received %lu messages: %d tool calls, %d tool results, %d text\n", (unsigned long)[c->got count], calls, tools, texts);
   AGMessage *last = [c->got lastObject];
   if ([c->got count] <= 1 && last) printf("   (last message%s: %s)\n", last.localOnly ? " [notice]" : "", [last.content UTF8String]);
   if ([mode isEqual:@"same"]) {
     CHECK("stuck model (same call + same result) is stopped after 3 tries", tools == 3 && last.localOnly && [last.content rangeOfString:@"repeated the same tool call"].location != NSNotFound);
+  } else if ([mode isEqual:@"notes"]) {
+    CHECK("notes: the model's note is stored for the chat the run was started for", [[AGNotes notesForConversation:@"loop-notes-1"] isEqual:@"sdk is 6.1"] && [AGNotes notesForConversation:@"other-chat"] == nil);
+    CHECK("notes: the NEXT request carries the note in the system prompt", tools == 1 && [last.content isEqual:@"NOTE-SEEN"]);
+  } else if ([mode isEqual:@"ask"]) {
+    BOOL noAnswerFromModel = YES; for (AGMessage *m in c->got) if (!m.localOnly && ![m.role isEqual:@"tool"] && [m.content isEqual:@"All done."]) noAnswerFromModel = NO;
+    CHECK("askUser ends the run: question shown with numbered options, model is not called again", tools == 1 && last.localOnly && [last.content hasPrefix:@"Question from the agent: Which target?"] && [last.content rangeOfString:@"2. iOS 9"].location != NSNotFound && noAnswerFromModel);
   } else if ([mode isEqual:@"steps"]) {
     CHECK("step limit stops the loop with a notice", tools == 2 && last.localOnly && [last.content rangeOfString:@"Stopped after 2 steps"].location != NSNotFound);
   } else if ([mode isEqual:@"openai-401"]) {

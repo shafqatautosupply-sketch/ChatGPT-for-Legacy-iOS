@@ -19,6 +19,9 @@ extern NSString * const AGAPIRunUserInfoKey;
 /// Starts a run: one model request, then (agent mode) tool calls and follow-up
 /// requests until the model answers in text. Any older run is cancelled.
 + (void)createChatCompletionWithMessages:(NSArray *)messages;
+/// Same, for a known chat: the notes tool and the notes in the system prompt use `conversationID`
+/// (the first run of a brand-new chat has no stored identifier yet, so the chat screen passes its own).
++ (void)createChatCompletionWithMessages:(NSArray *)messages conversationID:(NSString *)conversationID;
 + (void)cancelCurrentAgentTask;
 + (NSUInteger)currentRunID;
 

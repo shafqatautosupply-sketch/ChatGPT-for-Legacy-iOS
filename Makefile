@@ -24,4 +24,11 @@ Agentic_LDFLAGS = \
 Agentic_INFOPLIST = Resources/Info.plist
 Agentic_RESOURCE_DIRS = Resources
 
+# Optional: the built-in disassembler (loadable by the model as the "disassemble" tool). It is linked in
+# statically, so users of the .deb need nothing installed. Build the library once with Tools/build-capstone.sh.
+ifneq ($(wildcard Vendor/capstone/lib/libcapstone.a),)
+Agentic_CFLAGS += -DAG_HAVE_CAPSTONE=1 -IVendor/capstone/include
+Agentic_LDFLAGS += Vendor/capstone/lib/libcapstone.a
+endif
+
 include $(THEOS_MAKE_PATH)/application.mk

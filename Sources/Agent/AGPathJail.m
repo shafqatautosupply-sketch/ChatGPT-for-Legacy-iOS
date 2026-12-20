@@ -20,6 +20,7 @@
 	NSMutableArray *pending = [NSMutableArray arrayWithArray:[full componentsSeparatedByString:@"/"]];
 	NSString *current = @"/";
 	int linkBudget = 40; // same order of magnitude as the kernel's MAXSYMLINKS
+	BOOL sawMissing = NO;
 
 	while ([pending count] > 0) {
 		NSString *component = [pending objectAtIndex:0];
@@ -28,6 +29,8 @@
 		if ([component length] == 0 || [component isEqualToString:@"."]) continue;
 
 		if ([component isEqualToString:@".."]) {
+			// "missing/.." is ENOENT for the kernel, and a racing symlink would make the textual fold wrong.
+			if (sawMissing) return nil;
 			// `current` is already canonical, so folding textually is correct.
 			if (![current isEqualToString:@"/"]) {
 				current = [current stringByDeletingLastPathComponent];
@@ -43,6 +46,7 @@
 		struct stat st;
 		if (lstat([candidate fileSystemRepresentation], &st) != 0) {
 			// Does not exist (yet): nothing to resolve, keep it verbatim.
+			sawMissing = YES;
 			current = candidate;
 			continue;
 		}
@@ -53,7 +57,7 @@
 			ssize_t length = readlink([candidate fileSystemRepresentation], linkBuffer, PATH_MAX);
 			if (length <= 0) return nil;
 			linkBuffer[length] = '\0';
-			NSString *target = [NSString stringWithUTF8String:linkBuffer];
+			NSString *target = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:linkBuffer length:(NSUInteger)length];
 			if (target == nil) return nil;
 			if ([target hasPrefix:@"/"]) current = @"/";
 			// Re-queue the link target in front of what is left to process.

@@ -1,0 +1,93 @@
+Consolidated Bugs & Fixes
+
+
+1. sed -i In-Place Flag Writes to Read-Only Theos Files (AGGuardrails.m)
+
+• The Bug: sed is treated as read-only in validateArgv:, so file arguments are checked with write:NO. The model can run sed -i '' 's/.../.../' /var/mobile/theos/makefiles/common.mk to overwrite protected Theos build files and achieve persistent code execution on the next make.
+• The Fix: In validateArgv:, treat sed file arguments as writes when -i or --in-place is present (or add sed to writesAll so any file path passed to sed requires write:YES).
+
+2. patch Bypasses Path Validation via Diff Headers & Directory Flags (AGGuardrails.m)
+
+• The Bug: patch is whitelisted with no flag restrictions or write-target checks. A patch file in the workspace can specify +++ ../../../theos/makefiles/common.mk in its diff header, or use -d /var/mobile/theos/makefiles / -o, writing outside the workspace without validateArgv: seeing the target path.
+• The Fix: Remove patch from defaultAllowedBinaries (since the model already has editFile and python3), or restrict patch in dangerousUsageOfBinary: by blocking -d, --directory, -o, --output, and requiring --posix while checking all file arguments with write:YES.
+
+3. Unsandboxed glob() Runs Before Path Validation (AGShellRunner.m)
+
+• The Bug: expandGlob:cwd:error: executes glob() in the unsandboxed parent app process before validateArgv: runs. If a pattern matches over 500 files in a restricted directory (e.g., ls /var/mobile/Library/Mail//), it leaks directory existence and file-count thresholds, and can stall the worker thread on large directory trees.
+• The Fix: Validate the non-wildcard prefix of the glob pattern with [AGGuardrails authorizePath:...] before calling glob(), and set g.gl_matchc = AGMaxGlobMatches with GLOB_LIMIT so glob() stops enumerating immediately at the cap.
+
+4. Seatbelt Sandbox Allows Reading secretPaths (AGSandbox.m)
+
+• The Bug: profileForWorkspace:reason: starts with (allow default) and only denies file-read* on /private/var/mobile. Once the user approves make or python3, the sandboxed process can read sensitive system paths outside /private/var/mobile that AGGuardrails marks as secret (such as /var/Keychains, /private/var/db, and /private/etc).
+• The Fix: Loop over [AGGuardrails secretPaths] in profileForWorkspace:reason: and emit (deny file-read* (subpath %@)) for each canonicalized path so kernel Seatbelt enforcement matches AGGuardrails.
+
+5. Non-Existent Directory + .. Traversal Divergence (AGPathJail.m)
+
+• The Bug: In canonicalPath:relativeTo:, when lstat() fails because a directory does not exist yet, the resolver keeps the path component verbatim and folds subsequent .. components textually (e.g., theos/bin/nonexistent/../../outside resolves to theos/outside). If nonexistent is created or symlinked concurrently, lexical normalization diverges from kernel path resolution.
+• The Fix: Track a BOOL sawMissing = NO flag in canonicalPath:relativeTo: once lstat() fails; if .. is encountered after sawMissing == YES, return nil so paths cannot traverse upward through non-existent components.
+
+6. readlink UTF-8 Decoding Fails on HFS+ NFD / Non-UTF8 Targets (AGPathJail.m)
+
+• The Bug: canonicalPath:relativeTo: decodes readlink() output using [NSString stringWithUTF8String:linkBuffer], which can return nil on HFS+ decomposed Unicode (NFD) or raw byte sequences in symlink targets.
+• The Fix: Replace [NSString stringWithUTF8String:linkBuffer] with [[NSFileManager defaultManager] stringWithFileSystemRepresentation:linkBuffer length:length].
+
+Quick Implementation Patch (AGGuardrails.m, AGShellRunner.m, AGSandbox.m, AGPathJail.m)
+
+objc
+// 1. AGPathJail.m — Reject '..' after a non-existent component & use filesystem representation
+BOOL sawMissing = NO;
+// Inside while ([pending count] > 0):
+if ([component isEqualToString:@".."]) {
+    if (sawMissing) return nil; // Never fold '..' across a non-existent directory
+    if (![current isEqualToString:@"/"]) {
+        current = [current stringByDeletingLastPathComponent];
+        if ([current length] == 0) current = @"/";
+    }
+    continue;
+}
+// When lstat() != 0:
+if (lstat([candidate fileSystemRepresentation], &st) != 0) {
+    sawMissing = YES;
+    current = candidate;
+    continue;
+}
+// When decoding readlink():
+NSString *target = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:linkBuffer length:(NSUInteger)length];
+
+// 2. AGGuardrails.m — Block sed -i / patch writes outside workspace
+// In dangerousUsageOfBinary:
+} else if ([bin isEqualToString:@"patch"]) {
+    exact = [NSArray arrayWithObjects:@"-d", @"--directory", @"-o", @"--output", @"-r", @"--reject-file", nil];
+}
+// In validateArgv:
+BOOL sedInPlace = NO;
+if ([bin isEqualToString:@"sed"]) {
+    for (NSUInteger j = 1; j < [argv count]; j++) {
+        NSString *a = [argv objectAtIndex:j];
+        if ([a isEqualToString:@"-i"] || [a hasPrefix:@"-i"] || [a isEqualToString:@"--in-place"] || [a hasPrefix:@"--in-place="]) {
+            sedInPlace = YES; break;
+        }
+    }
+}
+NSSet *writesAll = [NSSet setWithObjects:@"mv", @"mkdir", @"touch", @"rm", @"chmod", @"patch", nil];
+BOOL isWriteTarget = [writesAll containsObject:bin] || sedInPlace || (writesLast && i == lastNonOption);
+
+// 3. AGShellRunner.m — Validate glob base directory before glob() & enforce GLOB_LIMIT
+NSRange meta = [pattern rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"*?["]];
+NSString *staticPrefix = (meta.location == NSNotFound) ? pattern : [[pattern substringToIndex:meta.location] stringByDeletingLastPathComponent];
+if ([staticPrefix length] > 0) {
+    NSString *reason = nil;
+    if ([AGGuardrails authorizePath:staticPrefix relativeTo:cwd forWrite:NO reason:&reason] == nil) {
+        if (error) *error = [NSString stringWithFormat:@"[GUARDRAIL TRIGGERED] %@", reason];
+        return nil;
+    }
+}
+g.gl_matchc = AGMaxGlobMatches;
+int rc = glob([full fileSystemRepresentation], GLOB_LIMIT, NULL, &g);
+
+// 4. AGSandbox.m — Deny file-read* on secretPaths inside Seatbelt profile
+for (NSString *secret in [AGGuardrails secretPaths]) {
+    NSString *canonical = [AGPathJail canonicalPath:secret relativeTo:@"/"];
+    NSString *quoted = AGQuote(canonical);
+    if (quoted != nil) [profile appendFormat:@"(deny file-read* (subpath %@))", quoted];
+}

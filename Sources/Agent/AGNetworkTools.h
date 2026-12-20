@@ -31,6 +31,13 @@
                 workspace:(NSString *)workspace
               isCancelled:(BOOL (^)(void))cancelled;
 
+/// readWebPage tool: fetches an http(s) page (same address checks, redirect vetting and TLS as
+/// downloadFile; nothing is saved) and returns it as readable text: title, headings, paragraphs, lists,
+/// code blocks, and a numbered list of the links that appear in the returned part. Long pages are read
+/// in parts with `offset`. HTML only (no JavaScript is run); JSON and plain text come back as they are;
+/// binary files are refused with a pointer to downloadFile. The text is untrusted: the result says so.
++ (NSString *)readWebPage:(NSString *)urlString offset:(NSInteger)offset maxChars:(NSInteger)maxChars isCancelled:(BOOL (^)(void))cancelled;
+
 + (NSString *)cloneRepository:(NSString *)urlString
                     directory:(NSString *)directory // optional, default: the repository name
                        branch:(NSString *)branch    // optional: branch, tag or commit
@@ -55,6 +62,11 @@
 /// not usable: a block (HTTP 202/403/429, or a challenge page) or an unrecognised page.
 + (NSString *)searchProblemForStatus:(NSInteger)status html:(NSString *)html resultCount:(NSUInteger)count blocked:(BOOL *)blocked;
 + (NSString *)plainTextFromHTML:(NSString *)html;
+/// Readable text of an HTML page with paragraph structure kept (headings as "# ", list items as "- ",
+/// code blocks verbatim) and links marked "[n]". `links` receives [{text, url}] (marker n = index + 1;
+/// only http/https, resolved against `base`); `title` the page title. Scripts, styles and the page
+/// head are dropped.
++ (NSString *)readableTextFromHTML:(NSString *)html baseURL:(NSURL *)base title:(NSString **)title links:(NSArray **)links;
 /// {owner, repo, branch?} from a github.com URL, or nil.
 + (NSDictionary *)gitHubRepositoryFromURLString:(NSString *)urlString;
 /// Unpacks a .tar.gz into `directory` (must exist), dropping the first path component. Returns nil on

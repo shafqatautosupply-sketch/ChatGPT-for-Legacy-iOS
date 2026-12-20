@@ -3,11 +3,13 @@
 #import "AGMessage.h"
 #import "AGGuardrails.h"
 #import "AGAgentTools.h"
+#import "AGToolSettings.h"
 #import "AGApproval.h"
 #import "AGHTTPClient.h"
 #import "AGContextBuilder.h"
 #import "AGConversationStore.h"
 #import "AGUsageTracker.h"
+#import "AGNotes.h"
 #import <UIKit/UIKit.h>
 
 NSString * const AGAPIResponseNotification = @"AGAPIResponseNotification";
@@ -331,6 +333,10 @@ static volatile NSUInteger g_currentRun = 0;
 #pragma mark - The agent loop
 
 + (void)createChatCompletionWithMessages:(NSArray *)messages {
+	[self createChatCompletionWithMessages:messages conversationID:[AGConversationStore currentConversationIdentifier]];
+}
+
++ (void)createChatCompletionWithMessages:(NSArray *)messages conversationID:(NSString *)conversationID {
 	NSUInteger run = [self beginRun];
 	[self postStatus:YES forRun:run];
 
@@ -339,6 +345,7 @@ static volatile NSUInteger g_currentRun = 0;
 	NSArray *snapshot = [NSArray arrayWithArray:messages];
 
 	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+		[AGNotes setActiveConversationID:conversationID];   // this run's notes belong to this chat (per thread)
 		NSMutableArray *history = [NSMutableArray arrayWithArray:snapshot];
 		NSUInteger maxSteps = [self maxAgentSteps];
 		// Loop guard state lives across iterations, i.e. across @autoreleasepool boundaries, so it must
@@ -348,6 +355,7 @@ static volatile NSUInteger g_currentRun = 0;
 		BOOL haveLastCall = NO;
 		NSUInteger repeatedCalls = 0;
 		BOOL finished = NO;
+		BOOL askedUser = NO;   // the model called askUser: end the run and wait for the person's answer
 		static NSTimeInterval lastRequestTime = 0;
 
 		for (NSUInteger step = 0; step < maxSteps && !finished; step++) {
@@ -373,14 +381,14 @@ static volatile NSUInteger g_currentRun = 0;
 				if (openAI) {
 					payload = [AGContextBuilder openAIPayloadForMessages:history
 						pureChat:isPureChat
-						systemPrompt:[AGProviderConfig configuredSystemPrompt]
+						systemPrompt:[AGAgentTools systemPromptWithEnvironment:[AGProviderConfig configuredSystemPrompt] pureChat:isPureChat]
 						tools:(isPureChat ? nil : [AGAgentTools openAIToolDeclarations])
 						tokenBudget:[AGConversationStore contextTokenBudget]
 						model:[AGProviderConfig configuredChatModel]];
 				} else {
 					payload = [AGContextBuilder payloadForMessages:history
 						pureChat:isPureChat
-						systemPrompt:[AGProviderConfig configuredSystemPrompt]
+						systemPrompt:[AGAgentTools systemPromptWithEnvironment:[AGProviderConfig configuredSystemPrompt] pureChat:isPureChat]
 						toolDeclarations:(isPureChat ? nil : [AGAgentTools toolDeclarations])
 						tokenBudget:[AGConversationStore contextTokenBudget]
 						generationConfig:isPureChat ? nil : [AGProviderConfig generationConfigForCurrentModel]];
@@ -461,12 +469,18 @@ static volatile NSUInteger g_currentRun = 0;
 					[history addObject:toolMessage];
 					[self postMessage:toolMessage forRun:run];
 
+					if ([name isEqualToString:AGToolAskUser]) {
+						NSString *question = [AGAgentTools questionTextFromArguments:args];
+						if (question != nil) { askedUser = YES; [self postNotice:question forRun:run]; }
+					}
+
 					// Loop guard: the same call with the same result three times in a row is a stuck model.
 					NSUInteger callHash = [[NSString stringWithFormat:@"%@|%@", name, argsJSON] hash] ^ ([output hash] * 31u);
 					repeatedCalls = (haveLastCall && callHash == lastCallHash) ? repeatedCalls + 1 : 1;
 					lastCallHash = callHash;
 					haveLastCall = YES;
 				}
+				if (askedUser) { finished = YES; continue; }   // their next message answers the question
 				if (repeatedCalls >= 3) {
 					[self postNotice:@"Stopped: the model repeated the same tool call with the same result three times. Send a message to give it new direction." forRun:run];
 					[self postStatus:NO forRun:run];
