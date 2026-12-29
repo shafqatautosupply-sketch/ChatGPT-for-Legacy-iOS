@@ -3,6 +3,7 @@
 #import "AGPathJail.h"
 #import "AGApproval.h"
 #import "AGSandbox.h"
+#import "AGAgentTools.h"
 
 #include <unistd.h>
 #include <fcntl.h>
@@ -29,6 +30,78 @@ static const NSUInteger AGMaxGlobMatches = 500;
 static const size_t AGHeadKeep = 65536;
 static const size_t AGTailWindow = 131072;
 static const size_t AGTailKeep = 65536;
+
+#pragma mark - Error digest
+
+// Collects compiler / linker / make errors as the output streams in, so they survive the
+// head+tail capture and the later clipping of long build logs. Plain C, no allocations while feeding.
+#define AG_DIGEST_BYTES 3000
+#define AG_DIGEST_LINE  300
+#define AG_DIGEST_SEEN  256
+
+typedef struct {
+	char line[1024];            // current line; anything past this is ignored
+	size_t lineLength;
+	int escape;                 // 0 none, 1 after ESC, 2 inside ESC[...
+	int inSymbols;              // indented lines under "Undefined symbols" / "duplicate symbol"
+	int full;                   // budget reached: only count from here on, so the order stays true
+	size_t budget, used;
+	unsigned long more, seenCount;
+	unsigned long seen[AG_DIGEST_SEEN];
+	char text[AG_DIGEST_BYTES + 1];
+} AGDigest;
+
+static void AGDigestAdd(AGDigest *d, const char *line, int unique) {
+	if (unique) {               // the same header error repeats for every file that includes it
+		unsigned long hash = 5381;
+		for (const char *c = line; *c; c++) hash = hash * 33 + (unsigned char)*c;
+		for (unsigned long i = 0; i < d->seenCount; i++) if (d->seen[i] == hash) return;
+		if (d->seenCount < AG_DIGEST_SEEN) d->seen[d->seenCount++] = hash;
+	}
+	size_t length = strlen(line);
+	if (length > AG_DIGEST_LINE) {
+		length = AG_DIGEST_LINE;
+		while (length > 0 && ((unsigned char)line[length] & 0xC0) == 0x80) length--;   // not inside a UTF-8 character
+	}
+	if (d->full || d->used + length + 1 > d->budget) { d->full = 1; d->more++; return; }
+	memcpy(d->text + d->used, line, length);
+	d->used += length;
+	d->text[d->used++] = '\n';
+	d->text[d->used] = '\0';
+}
+
+static void AGDigestEndLine(AGDigest *d) {
+	d->line[d->lineLength] = '\0';
+	d->lineLength = 0;
+	const char *line = d->line;
+	if (line[0] == ' ' || line[0] == '\t') {   // indented: source snippets, carets, or linker symbol detail
+		if (d->inSymbols) AGDigestAdd(d, line, 0);
+		return;
+	}
+	d->inSymbols = 0;
+	if (strncmp(line, "Undefined symbols", 17) == 0 || strncmp(line, "duplicate symbol", 16) == 0) {
+		d->inSymbols = 1;
+		AGDigestAdd(d, line, 0);
+		return;
+	}
+	if (strstr(line, ": error: ") || strstr(line, ": fatal error: ") || strncmp(line, "error: ", 7) == 0 ||
+		strncmp(line, "fatal error: ", 13) == 0 || strncmp(line, "==> Error", 9) == 0 ||
+		(strncmp(line, "ld: ", 4) == 0 && strncmp(line, "ld: warning", 11) != 0) ||
+		(strncmp(line, "make", 4) == 0 && strstr(line, "*** "))) {
+		AGDigestAdd(d, line, 1);
+	}
+}
+
+static void AGDigestFeed(AGDigest *d, const char *bytes, size_t count) {
+	for (size_t i = 0; i < count; i++) {
+		unsigned char c = (unsigned char)bytes[i];
+		if (d->escape == 1) { d->escape = (c == '[') ? 2 : 0; continue; }          // strip color codes
+		if (d->escape == 2) { if (c >= 0x40 && c <= 0x7E) d->escape = 0; continue; }
+		if (c == 0x1B) { d->escape = 1; continue; }
+		if (c == '\n') AGDigestEndLine(d);
+		else if (c != '\r' && c != '\0' && d->lineLength < sizeof(d->line) - 1) d->line[d->lineLength++] = (char)c;
+	}
+}
 
 static NSString *AGSyntaxHelp(NSString *what) {
 	return [NSString stringWithFormat:@"[GUARDRAIL] Unsupported shell syntax: %@. Only simple commands joined by && are supported (plus the cd and pwd builtins). Run one command per call, use the writeFile/editFile tools instead of redirects, and use quotes for arguments with spaces.", what];
@@ -300,7 +373,8 @@ static void AGFreeCStringArray(char **array) {
             sandboxProfile:(NSString *)sandboxProfile
                     timeout:(NSTimeInterval)timeout
                 isCancelled:(BOOL (^)(void))cancelled
-                   exitCode:(int *)exitCodeOut {
+                   exitCode:(int *)exitCodeOut
+                     digest:(AGDigest *)digest {
 	int pipeFds[2];
 	if (pipe(pipeFds) != 0) { *exitCodeOut = 127; return @"Error: could not create pipe."; }
 	int devNull = open("/dev/null", O_RDONLY);
@@ -402,6 +476,7 @@ static void AGFreeCStringArray(char **array) {
 		ssize_t n = read(pipeFds[0], buffer, sizeof(buffer));
 		if (n > 0) {
 			if (outputSink != NULL) outputSink(buffer, (size_t)n);
+			if (digest != NULL) AGDigestFeed(digest, buffer, (size_t)n);
 			if ([head length] < AGHeadKeep) {
 				size_t room = AGHeadKeep - [head length];
 				size_t take = ((size_t)n < room) ? (size_t)n : room;
@@ -423,6 +498,7 @@ static void AGFreeCStringArray(char **array) {
 		}
 	}
 	close(pipeFds[0]);
+	if (digest != NULL && digest->lineLength > 0) AGDigestEndLine(digest);   // last line without a newline
 
 	if (timedOut || wasCancelled || setupHung) kill(-pid, SIGKILL);
 
@@ -544,6 +620,12 @@ static void AGFreeCStringArray(char **array) {
 	NSMutableString *output = [NSMutableString string];
 	BOOL multi = ([commands count] > 1);
 
+	NSUInteger outputLimit = [AGAgentTools toolOutputLimit];
+	// NSMutableData frees the digest on every return path below.
+	AGDigest *digest = (AGDigest *)[[NSMutableData dataWithLength:sizeof(AGDigest)] mutableBytes];
+	digest->budget = MIN((NSUInteger)AG_DIGEST_BYTES, outputLimit * 2 / 5);
+	BOOL failed = NO;
+
 	for (NSArray *tokens in commands) {
 		if (cancelled != nil && cancelled()) { [output appendString:@"[cancelled]"]; break; }
 
@@ -618,17 +700,26 @@ static void AGFreeCStringArray(char **array) {
 			[output appendFormat:@"$ %@\n", shown];
 		}
 		int exitCode = 0;
-		NSString *text = [self executeBinary:binaryPath argv:argv cwd:cwd env:env sandboxProfile:sandboxProfile timeout:timeout isCancelled:cancelled exitCode:&exitCode];
+		NSString *text = [self executeBinary:binaryPath argv:argv cwd:cwd env:env sandboxProfile:sandboxProfile timeout:timeout isCancelled:cancelled exitCode:&exitCode digest:digest];
 		[output appendString:text];
 		if ([text length] > 0 && ![text hasSuffix:@"\n"]) [output appendString:@"\n"];
 		if (exitCode != 0) {
 			[output appendFormat:@"[exit code %d]\n", exitCode];
+			failed = YES;
 			break; // && semantics
 		}
 	}
 
 	if (!sandboxed && sandboxReason != nil && [AGSandbox isExpected] && [output length] > 0) {
 		[output appendFormat:@"\n[note: ran WITHOUT the kernel sandbox: %@]", sandboxReason];
+	}
+	// Only when the output is long enough to be clipped; short output already shows every error.
+	// Appended last, so both the tail-biased clip and the jobs tool's tail keep it.
+	if (failed && digest->used > 0 && [output length] > MIN(outputLimit, (NSUInteger)4000)) {
+		NSString *errors = [NSString stringWithUTF8String:digest->text];
+		if (errors == nil) errors = [NSString stringWithCString:digest->text encoding:NSISOLatin1StringEncoding];
+		[output appendFormat:@"\n[errors found in the full output, first ones first]\n%@", errors];
+		if (digest->more > 0) [output appendFormat:@"[%lu more error lines not shown: fix these and build again]\n", digest->more];
 	}
 	NSString *final = [output stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 	return ([final length] > 0) ? final : @"(no output, exit code 0)";

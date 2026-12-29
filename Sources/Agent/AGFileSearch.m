@@ -36,6 +36,8 @@ typedef BOOL (^AGVisit)(NSString *relative, NSString *full, AGEntryInfo info);
 static BOOL AGWalk(NSString *root, NSString *relativeBase, NSInteger depthLeft, BOOL includeHidden, NSTimeInterval deadline, NSUInteger *visited, AGVisit visit) {
 	NSArray *names = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:nil] sortedArrayUsingSelector:@selector(compare:)];
 	for (NSString *name in names) {
+		// Drained per entry, so a big tree doesn't pile up temporaries until the tool returns.
+		@autoreleasepool {
 		if (!includeHidden && [name hasPrefix:@"."]) continue;
 		if (AGAlwaysSkipped(name)) continue;
 		if (++(*visited) > AGMaxVisited || [NSDate timeIntervalSinceReferenceDate] > deadline) return NO;
@@ -46,6 +48,7 @@ static BOOL AGWalk(NSString *root, NSString *relativeBase, NSInteger depthLeft, 
 		if (!visit(relative, full, info)) return NO;
 		if (info.isDir && !info.isLink && depthLeft != 0) {
 			if (!AGWalk(full, relative, depthLeft - 1, includeHidden, deadline, visited, visit)) return NO;
+		}
 		}
 	}
 	return YES;
@@ -208,7 +211,8 @@ static NSString *AGShortLine(NSString *line) {
 	// One file: returns NO to stop the whole search.
 	BOOL (^searchFile)(NSString *, NSString *, off_t) = ^BOOL(NSString *relative, NSString *full, off_t size) {
 		if (size > AGMaxSearchFileBytes) return YES;
-		NSData *data = [NSData dataWithContentsOfMappedFile:full];
+		// Never map here: a live mapping pins the file's vnode, and iOS 6 on the 4S has only 1250 for the whole system.
+		NSData *data = [NSData dataWithContentsOfFile:full options:0 error:NULL];
 		if (data == nil || [data length] == 0) return YES;
 		const char *bytes = [data bytes];
 		size_t probe = MIN([data length], (NSUInteger)4000);
